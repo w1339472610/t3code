@@ -907,8 +907,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Mira-style task finish: full delivery lands inside the task's topic (`thread = recordSeq`),
-   * the dispatch card updates in place, and only the first-paragraph summary echoes to the main
-   * flow. Both doer and requester get an automatic `Done` line in their cross-session notes.
+   * and the dispatch message updates in place with the first-paragraph summary (no second main
+   * message). Both doer and requester get an automatic `Done` line in their cross-session notes.
    */
   const finishTask = Effect.fn("Bot.finishTask")(function* (
     taskId: string,
@@ -955,10 +955,6 @@ const make = Effect.gen(function* () {
                     card: {
                       ...message.card,
                       state: outcome === "done" ? "done" : "failed",
-                      ...(meta?.tookMs !== undefined ? { tookMs: meta.tookMs } : {}),
-                      ...(meta?.trail !== undefined && meta.trail.length > 0
-                        ? { trail: meta.trail }
-                        : {}),
                       ...(wrapReason !== undefined ? { wrapReason } : {}),
                     },
                   },
@@ -1018,10 +1014,6 @@ const make = Effect.gen(function* () {
                   kind: "task-report",
                   state: outcome === "done" ? "done" : "failed",
                   notes: [],
-                  ...(meta?.tookMs !== undefined ? { tookMs: meta.tookMs } : {}),
-                  ...(meta?.trail !== undefined && meta.trail.length > 0
-                    ? { trail: meta.trail }
-                    : {}),
                   ...(wrapReason !== undefined ? { wrapReason } : {}),
                   taskId,
                   title: task.title,

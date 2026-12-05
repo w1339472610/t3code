@@ -58,6 +58,8 @@ export interface MxTask {
   archived?: boolean;
   /** The doer's own session, to open from the topic. */
   sessionTitle?: string;
+  /** The `task` card seq in the channel that roots this task's topic. */
+  recordSeq?: number;
   /** The underlying T3 thread id for opening the native thread view. */
   threadId?: string | null;
 }

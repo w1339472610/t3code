@@ -3892,7 +3892,7 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {activeThread.botOrigin != null ? (
+            {!embedded && activeThread.botOrigin != null ? (
               <BotOriginBanner origin={activeThread.botOrigin} />
             ) : null}
             <div

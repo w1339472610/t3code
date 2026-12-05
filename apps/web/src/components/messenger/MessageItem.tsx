@@ -252,57 +252,36 @@ const TASK_WORDS: Record<MxTask["status"], string> = {
   failed: "没做完",
 };
 
-/** A coordinator's record of work it handed to an assistant. */
-function DispatchRecord(props: {
+/** Mira-style main-flow task bubble: quote + copy/summary first, compact topic chip at the bottom. */
+function TaskReportBubble(props: {
   readonly space: MxSpace;
   readonly message: MxMessage;
-  readonly now: number;
   readonly userName: string;
   readonly quoted?: MxMessage | undefined;
+  readonly actions: MxActions;
   readonly onOpen: () => void;
 }) {
-  const { space, message, now } = props;
+  const { space, message } = props;
   const task = message.task;
-  if (task === undefined) return null;
-  const doer = assistantOf(space, task.doerId);
-  const running = task.status === "running";
-  const stepMs = task.step === undefined ? 0 : now - task.step.since;
-  const settled = task.status === "done" || task.status === "failed";
   return (
-    <div className="mx-bubble" data-kind="dispatch">
+    <div className="mx-bubble" data-kind={message.kind}>
       {props.quoted !== undefined && (
         <Quote space={space} quoted={props.quoted} userName={props.userName} />
       )}
-      <button type="button" className="mx-task-title" onClick={props.onOpen}>
-        <span>{task.title}</span>
-        <Chevron />
-      </button>
-      <div className="mx-task-line">
-        <IdentityFace
-          id={task.doerId}
-          size={16}
-          assistants={space.assistants}
-          userName={props.userName}
-          working={running}
-        />
-        <b>{doer?.name ?? task.doerId}</b>
-        <span className="mx-task-state" data-s={task.status}>
-          <span className="mx-dot-mark" />
-          {TASK_WORDS[task.status]}
-        </span>
-        {running && task.step !== undefined && (
-          <span className="mx-task-step">
-            · 第 {task.step.index}/{task.step.total} 步：{task.step.label}{" "}
-            <span className="mx-time">{elapsedText(stepMs)}</span>
-          </span>
-        )}
-      </div>
-      {settled && message.text !== "" && (
-        <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--mx-line)" }}>
-          <WorkLine message={message} />
-          <Markdown text={message.text} />
-        </div>
+      {message.text !== "" && <Markdown text={message.text} />}
+      {task !== undefined && (
+        <button type="button" className="mx-topic-chip" onClick={props.onOpen}>
+          <MessageSquareIcon className="mx-topic-chip-icon" />
+          <span>{task.title}</span>
+          <Chevron />
+        </button>
       )}
+      <Reactions
+        space={space}
+        message={message}
+        userName={props.userName}
+        actions={props.actions}
+      />
     </div>
   );
 }
@@ -749,17 +728,18 @@ export function MessageItem(props: MessageItemProps) {
     quoted !== undefined && message.kind !== "text" ? (
       <Quote space={space} quoted={quoted} userName={userName} />
     ) : null;
-  const openThread = () => props.onOpenThread(message.seq);
+  const openThread = () =>
+    props.onOpenThread(message.kind === "report" ? (task?.recordSeq ?? message.seq) : message.seq);
 
   let bubble: ReactNode = null;
   if (message.kind === "dispatch" || message.kind === "report") {
     bubble = (
-      <DispatchRecord
+      <TaskReportBubble
         space={space}
         message={message}
-        now={now}
         userName={userName}
         quoted={quoted}
+        actions={actions}
         onOpen={openThread}
       />
     );
@@ -824,7 +804,10 @@ export function MessageItem(props: MessageItemProps) {
   const pendingTask =
     task !== undefined &&
     (task.status === "running" || task.status === "queued" || task.status === "waiting");
-  const showThread = !props.inThread && (replies.length > 0 || pendingTask);
+  const showThread =
+    !props.inThread &&
+    message.kind !== "report" &&
+    (message.kind === "dispatch" ? pendingTask : replies.length > 0 || pendingTask);
   const showChoice =
     message.choice !== undefined &&
     !props.choiceFolded &&

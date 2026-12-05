@@ -1669,6 +1669,60 @@
   line-height: 1.55;
 }
 
+/* compact topic link chip at the bottom of a Mira-style task report bubble */
+
+.mx-topic-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 5px 10px 5px 9px;
+  border: 1px solid var(--mx-line);
+  border-radius: 8px;
+  background: var(--mx-surface-2, rgba(255, 255, 255, 0.03));
+  color: var(--mx-fg-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: left;
+  transition:
+    background var(--mx-dur-1) var(--mx-ease-out),
+    border-color var(--mx-dur-1) var(--mx-ease-out),
+    color var(--mx-dur-1) var(--mx-ease-out);
+}
+
+.mx-topic-chip:hover {
+  background: var(--mx-hover);
+  border-color: var(--mx-line-2, var(--mx-line));
+  color: var(--mx-fg);
+}
+
+.mx-topic-chip > span:not(.mx-chev) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-topic-chip-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--mx-fg-4);
+}
+
+.mx-topic-chip .mx-chev {
+  flex: none;
+  margin-left: -2px;
+  color: var(--mx-fg-4);
+}
+
+.mx-topic-chip:hover .mx-chev {
+  color: var(--mx-fg-2);
+  transform: translateX(1px);
+}
+
 /* the way into a topic, under the bubble */
 
 .mx-thread {

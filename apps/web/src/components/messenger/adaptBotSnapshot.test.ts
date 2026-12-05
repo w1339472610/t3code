@@ -79,7 +79,8 @@ describe("adaptBotSnapshot", () => {
           channelId: "general",
           by: "dev",
           text: "查完了，一切正常。",
-          replyTo: 1,
+          thread: 2,
+          replyTo: 2,
           mentions: [],
           card: {
             kind: "task-result",
@@ -87,6 +88,23 @@ describe("adaptBotSnapshot", () => {
             notes: [],
             tookMs: 4200,
             trail: [{ k: "read", target: "README.md" }],
+            taskId: "t-1",
+            title: "查一下",
+          },
+          createdAt: "2026-12-05T03:01:10.000Z",
+        },
+        {
+          seq: 4,
+          channelId: "general",
+          by: "lead",
+          text: "查完了，一切正常。",
+          replyTo: 1,
+          mentions: [],
+          card: {
+            kind: "task-report",
+            state: "done",
+            notes: [],
+            wrapReason: "查一下",
             taskId: "t-1",
             title: "查一下",
           },
@@ -117,7 +135,7 @@ describe("adaptBotSnapshot", () => {
 
     const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-05T03:02:00.000Z"));
     expect(space.rooms).toHaveLength(2);
-    expect(space.rooms[0]).toMatchObject({ id: "general", kind: "channel", unread: 2 });
+    expect(space.rooms[0]).toMatchObject({ id: "general", kind: "channel", unread: 3 });
     expect(space.rooms[1]).toMatchObject({
       id: "dm-lead",
       kind: "dm",
@@ -126,12 +144,21 @@ describe("adaptBotSnapshot", () => {
     });
     expect(space.messages[0]?.by).toBe(ME);
     expect(space.messages[1]?.kind).toBe("dispatch");
+    expect(space.messages[1]?.wrapAsk).toBeUndefined();
+    expect(space.messages[1]?.task?.recordSeq).toBe(2);
     expect(space.messages[1]?.task?.threadId).toBe("bot:task:1");
     expect(space.messages[2]).toMatchObject({
       kind: "answer",
+      thread: 2,
       tookMs: 4200,
-      wrapAsk: "查一下",
       trail: [{ k: "read", target: "README.md" }],
+    });
+    expect(space.messages[2]?.wrapAsk).toBeUndefined();
+    expect(space.messages[3]).toMatchObject({
+      kind: "report",
+      replyTo: 1,
+      wrapAsk: "查一下",
+      task: { id: "t-1", recordSeq: 2 },
     });
   });
 });

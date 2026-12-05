@@ -41,6 +41,7 @@ function adaptTask(task: BotTask, now: number): MxTask {
     ...(task.endedAt === undefined ? {} : { endedAt: parseTime(task.endedAt, now) }),
     ...(task.archived === undefined ? {} : { archived: task.archived }),
     ...(task.threadId !== null ? { sessionTitle: task.title } : {}),
+    recordSeq: task.recordSeq,
     threadId: task.threadId,
   };
 }
@@ -69,11 +70,8 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     const task = card?.taskId === undefined ? undefined : tasksById.get(card.taskId);
     let kind: MxMessageKind = "text";
     if (card?.kind === "task") kind = "dispatch";
-    else if (
-      card?.kind === "answer" ||
-      card?.kind === "task-result" ||
-      card?.kind === "task-report"
-    ) {
+    else if (card?.kind === "task-report") kind = "report";
+    else if (card?.kind === "answer" || card?.kind === "task-result") {
       kind = "answer";
     }
 
