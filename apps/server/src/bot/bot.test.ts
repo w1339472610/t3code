@@ -204,6 +204,25 @@ it("places user words and task brief before the divider and omits persona on fol
   });
   expect(taskPrompt.indexOf("帮我查一下今天的天气")).toBeLessThan(taskPrompt.indexOf("---"));
   expect(taskPrompt.indexOf("---")).toBeLessThan(taskPrompt.indexOf("你是「开发助手」"));
+
+  const batched = messageTurnPrompt({
+    assistant: lead,
+    assistants: [lead, dev],
+    channelName: "主管",
+    channelKind: "dm",
+    earlier: [],
+    message: { ...userMessage, seq: 6, text: "只要减肥相关的" },
+    batch: [
+      { ...userMessage, seq: 5, text: "帮我看下小红书最新文章" },
+      { ...userMessage, seq: 6, text: "只要减肥相关的" },
+    ],
+    quoted: undefined,
+    includePersona: false,
+  });
+  expect(batched).toContain("[1] #5（用户）：帮我看下小红书最新文章");
+  expect(batched).toContain("[2] #6（用户）：只要减肥相关的");
+  expect(batched).toContain("共 2 条连续消息");
+  expect(batched).toContain("属于同一件事请合并一次回答");
 });
 
 it("marks the task cards and replies of the channel log it hands over", () => {

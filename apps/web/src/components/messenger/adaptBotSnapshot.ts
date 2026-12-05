@@ -101,6 +101,9 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       text,
       kind,
       ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }),
+      ...(message.replyToSeqs !== undefined && message.replyToSeqs.length > 0
+        ? { replyToSeqs: [...message.replyToSeqs] }
+        : {}),
       ...(message.thread === undefined ? {} : { thread: message.thread }),
       ...(message.mentions.length > 0 ? { mentions: [...message.mentions] } : {}),
       ...(card === undefined ? {} : { state: card.state }),

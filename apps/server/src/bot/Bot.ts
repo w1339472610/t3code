@@ -404,6 +404,28 @@ const make = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
   const changes = yield* PubSub.sliding<BotSnapshot>(1);
   const turns = new Map<string, Turn>();
+  type PendingBatchItem =
+    | {
+        readonly kind: "channel";
+        readonly assistant: BotAssistant;
+        readonly message: BotMessage;
+      }
+    | {
+        readonly kind: "topic";
+        readonly assistant: BotAssistant;
+        readonly channelId: string;
+        readonly thread: number;
+        readonly taskId: string;
+        readonly target: { readonly threadId: string; readonly projectId: string };
+        readonly message: BotMessage;
+      };
+  // Buffers messages arriving while a thread's turn window is open so they drain together in strict serial order.
+  const pendingBatch = new Map<string, PendingBatchItem[]>();
+  const enqueuePendingBatch = (threadId: string, item: PendingBatchItem): void => {
+    const queue = pendingBatch.get(threadId);
+    if (queue !== undefined) queue.push(item);
+    else pendingBatch.set(threadId, [item]);
+  };
   // Tracks the last persona/rules/notes fingerprint injected per durable thread so follow-up turns stay compact.
   const injectedPersona = new Map<string, string>();
   const personaFingerprint = (
@@ -907,8 +929,9 @@ const make = Effect.gen(function* () {
 
   /**
    * Mira-style task finish: full delivery lands inside the task's topic (`thread = recordSeq`),
-   * and the dispatch message updates in place with the first-paragraph summary (no second main
-   * message). Both doer and requester get an automatic `Done` line in their cross-session notes.
+   * the original dispatch message keeps its natural-language copy and flips state, and a fresh
+   * `task-report` message with the first-paragraph summary lands at the bottom of the main flow.
+   * Both doer and requester get an automatic `Done` line in their cross-session notes.
    */
   const finishTask = Effect.fn("Bot.finishTask")(function* (
     taskId: string,
@@ -951,11 +974,9 @@ const make = Effect.gen(function* () {
                 ? message
                 : {
                     ...message,
-                    text: reportText,
                     card: {
                       ...message.card,
                       state: outcome === "done" ? "done" : "failed",
-                      ...(wrapReason !== undefined ? { wrapReason } : {}),
                     },
                   },
             );
@@ -999,28 +1020,25 @@ const make = Effect.gen(function* () {
                 createdAt,
               },
             ]);
-      const withMainState =
-        record !== undefined && record.card !== undefined
-          ? withTopicResult
-          : withMessages(withTopicResult, [
-              {
-                seq: nextSeq(withTopicResult, task.channelId),
-                channelId: task.channelId,
-                by: task.requesterId,
-                text: reportText,
-                replyTo: task.answerSeq ?? task.requestSeq,
-                mentions: [],
-                card: {
-                  kind: "task-report",
-                  state: outcome === "done" ? "done" : "failed",
-                  notes: [],
-                  ...(wrapReason !== undefined ? { wrapReason } : {}),
-                  taskId,
-                  title: task.title,
-                },
-                createdAt,
-              },
-            ]);
+      const withMainState = withMessages(withTopicResult, [
+        {
+          seq: nextSeq(withTopicResult, task.channelId),
+          channelId: task.channelId,
+          by: task.requesterId,
+          text: reportText,
+          replyTo: task.answerSeq ?? task.requestSeq,
+          mentions: [],
+          card: {
+            kind: "task-report",
+            state: outcome === "done" ? "done" : "failed",
+            notes: [],
+            ...(wrapReason !== undefined ? { wrapReason } : {}),
+            taskId,
+            title: task.title,
+          },
+          createdAt,
+        },
+      ]);
       const item: BotInboxItem = {
         id: `inbox:${taskId}:${count + 1}`,
         taskId,
@@ -1106,6 +1124,7 @@ const make = Effect.gen(function* () {
         trail: finalTrail,
         liveCardSeq: turn.cardSeq,
       });
+      yield* drainPendingBatch(turn.threadId).pipe(Effect.forkDetach);
       return;
     }
     if (turn.dispatched) {
@@ -1122,6 +1141,7 @@ const make = Effect.gen(function* () {
             },
           ] as const,
       );
+      yield* drainPendingBatch(turn.threadId).pipe(Effect.forkDetach);
       return;
     }
     const text = ok
@@ -1134,6 +1154,7 @@ const make = Effect.gen(function* () {
           patchMessage(state, turn.channelId, turn.cardSeq, (message) => ({
             ...message,
             text,
+            ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
             card: {
               kind: "answer",
               state: ok ? "done" : "failed",
@@ -1145,6 +1166,7 @@ const make = Effect.gen(function* () {
           })),
         ] as const,
     );
+    yield* drainPendingBatch(turn.threadId).pipe(Effect.forkDetach);
   });
 
   /** Follows the turn by subscribing to the thread's stored event stream; live state stays in memory. */
@@ -1260,6 +1282,7 @@ const make = Effect.gen(function* () {
         by: assistant.id,
         text: "",
         ...(first === undefined ? {} : { replyTo: first }),
+        ...(input.requests.length > 1 ? { replyToSeqs: [...input.requests] } : {}),
         ...(input.thread === undefined ? {} : { thread: input.thread }),
         mentions: [],
         card: { kind: "answer", state: "working", notes: [] },
@@ -1281,10 +1304,16 @@ const make = Effect.gen(function* () {
     yield* follow(turn, sent.run.id, afterSequence).pipe(Effect.forkDetach);
   });
 
-  /** The person's message reaches the assistant it names, with what was said before it. */
-  const answer = Effect.fn("Bot.answer")(function* (message: BotMessage, assistant: BotAssistant) {
+  /** Sends one or more consecutive messages to the assistant as a single batched turn. */
+  const answerBatch = Effect.fn("Bot.answerBatch")(function* (
+    messages: ReadonlyArray<BotMessage>,
+    assistant: BotAssistant,
+  ): TurnEffect {
+    const first = messages[0];
+    const last = messages.at(-1);
+    if (first === undefined || last === undefined) return;
     const state = yield* Ref.get(stateRef);
-    const channelId = message.channelId;
+    const channelId = last.channelId;
     const channel = state.channels.find((candidate) => candidate.id === channelId);
     const channelName = channel?.name ?? channelId;
     const channelKind = channel?.kind ?? "channel";
@@ -1292,14 +1321,24 @@ const make = Effect.gen(function* () {
     const notesBlock = formatNotesForPrompt(notes);
     const fingerprint = personaFingerprint(assistant, channelName, channelKind, notesBlock);
     const existingBinding = state.bindings[`${channelId}|${assistant.id}`];
+    if (existingBinding !== undefined && turns.get(existingBinding.threadId) !== undefined) {
+      for (const msg of messages) {
+        enqueuePendingBatch(existingBinding.threadId, {
+          kind: "channel",
+          assistant,
+          message: msg,
+        });
+      }
+      return;
+    }
     const includePersona =
       existingBinding === undefined ||
       injectedPersona.get(existingBinding.threadId) !== fingerprint;
     yield* take({
       assistant,
       channelId,
-      requests: [message.seq],
-      ...(message.thread === undefined ? {} : { thread: message.thread }),
+      requests: messages.map((item) => item.seq),
+      ...(last.thread === undefined ? {} : { thread: last.thread }),
       prompt: messageTurnPrompt({
         assistant,
         assistants: state.assistants,
@@ -1308,14 +1347,13 @@ const make = Effect.gen(function* () {
         earlier: state.messages.filter(
           (candidate) =>
             candidate.channelId === channelId &&
-            candidate.thread === message.thread &&
-            candidate.seq < message.seq,
+            candidate.thread === last.thread &&
+            candidate.seq < first.seq,
         ),
-        message,
+        message: last,
+        batch: messages,
         quoted:
-          message.replyTo === undefined
-            ? undefined
-            : findMessage(state, channelId, message.replyTo),
+          first.replyTo === undefined ? undefined : findMessage(state, channelId, first.replyTo),
         notesPath: notes.path,
         notesBlock,
         roomsDir: store.roomsDir,
@@ -1327,6 +1365,111 @@ const make = Effect.gen(function* () {
     if (latestBinding !== undefined) {
       injectedPersona.set(latestBinding.threadId, fingerprint);
     }
+  });
+
+  /** The person's message reaches the assistant it names, with what was said before it. */
+  const answer = Effect.fn("Bot.answer")(function* (message: BotMessage, assistant: BotAssistant) {
+    yield* answerBatch([message], assistant);
+  });
+
+  /** Drains messages queued while a thread's turn was open into a single batched next turn. */
+  const drainPendingBatch = Effect.fn("Bot.drainPendingBatch")(function* (
+    threadId: string,
+  ): TurnEffect {
+    if (turns.get(threadId) !== undefined) return;
+    const batch = pendingBatch.get(threadId);
+    if (batch === undefined || batch.length === 0) return;
+    pendingBatch.delete(threadId);
+    const first = batch[0];
+    if (first === undefined) return;
+    if (first.kind === "channel") {
+      const channelItems = batch.filter(
+        (item): item is Extract<PendingBatchItem, { readonly kind: "channel" }> =>
+          item.kind === "channel",
+      );
+      const lastItem = channelItems.at(-1);
+      if (lastItem === undefined) return;
+      yield* answerBatch(
+        channelItems.map((item) => item.message),
+        lastItem.assistant,
+      ).pipe(
+        Effect.catch((error) =>
+          post({
+            channelId: lastItem.message.channelId,
+            by: lastItem.assistant.id,
+            text: "",
+            ...(channelItems[0] === undefined ? {} : { replyTo: channelItems[0].message.seq }),
+            ...(channelItems.length > 1
+              ? { replyToSeqs: channelItems.map((item) => item.message.seq) }
+              : {}),
+            mentions: [],
+            card: { kind: "answer", state: "failed", notes: [], reason: error.message },
+          }),
+        ),
+        Effect.ignore,
+      );
+      return;
+    }
+    const topicItems = batch.filter(
+      (item): item is Extract<PendingBatchItem, { readonly kind: "topic" }> =>
+        item.kind === "topic",
+    );
+    const lastTopic = topicItems.at(-1);
+    if (lastTopic === undefined) return;
+    const state = yield* Ref.get(stateRef);
+    const topicTask = state.tasks.find((candidate) => candidate.id === lastTopic.taskId);
+    if (topicTask === undefined || topicTask.archived === true) return;
+    yield* mutate(
+      (latest) =>
+        [
+          undefined,
+          {
+            ...patchMessage(latest, topicTask.channelId, topicTask.recordSeq, (msg) =>
+              msg.card === undefined ? msg : { ...msg, card: { ...msg.card, state: "working" } },
+            ),
+            tasks: latest.tasks.map((candidate) =>
+              candidate.id === topicTask.id
+                ? {
+                    ...withoutEndedAt(candidate),
+                    status: "running",
+                    answerSeq: lastTopic.message.seq,
+                  }
+                : candidate,
+            ),
+          },
+        ] as const,
+    );
+    const combinedText =
+      topicItems.length === 1
+        ? lastTopic.message.text
+        : topicItems
+            .map((item, idx) => `[${idx + 1}] #${item.message.seq}：${item.message.text}`)
+            .join("\n");
+    yield* take({
+      assistant: lastTopic.assistant,
+      channelId: lastTopic.channelId,
+      requests: topicItems.map((item) => item.message.seq),
+      target: lastTopic.target,
+      thread: lastTopic.thread,
+      taskId: lastTopic.taskId,
+      prompt: `用户在任务「${topicTask.title}」的话题里连续补充了以下消息：\n\n${combinedText}\n\n请按新要求继续处理并交付；第一段写结论会回显到主线。`,
+    }).pipe(
+      Effect.catch((error) =>
+        post({
+          channelId: lastTopic.channelId,
+          by: lastTopic.assistant.id,
+          text: "",
+          thread: lastTopic.thread,
+          ...(topicItems[0] === undefined ? {} : { replyTo: topicItems[0].message.seq }),
+          ...(topicItems.length > 1
+            ? { replyToSeqs: topicItems.map((item) => item.message.seq) }
+            : {}),
+          mentions: [],
+          card: { kind: "answer", state: "failed", notes: [], reason: error.message },
+        }),
+      ),
+      Effect.ignore,
+    );
   });
 
   const reply = Effect.fn("Bot.reply")(function* (threadId: string, text: string) {
@@ -1510,6 +1653,7 @@ const make = Effect.gen(function* () {
     const taskId = `t-${id.slice(0, 8)}`;
     const channelId = turn.channelId;
     const request = turn.requests.at(-1) ?? turn.cardSeq;
+    const firstRequest = turn.requests[0] ?? request;
     const said = input.say.trim() || `这件交给${doer.name}，进度在任务话题里。`;
     const createdAt = yield* now();
     const { recordSeq, liveCardSeq } = yield* mutate((latest) => {
@@ -1519,7 +1663,8 @@ const make = Effect.gen(function* () {
         channelId,
         by: requester.id,
         text: said,
-        replyTo: request,
+        replyTo: firstRequest,
+        ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
         mentions: [doer.id],
         card: { kind: "task", state: "working", notes: [], taskId, title },
         createdAt,
@@ -1822,30 +1967,40 @@ const make = Effect.gen(function* () {
             const doer = state.assistants.find((candidate) => candidate.id === topicTask.doerId);
             if (doer !== undefined && topicTask.threadId !== null && topicTask.projectId !== null) {
               const underWay = turns.get(topicTask.threadId) !== undefined;
-              if (!underWay) {
-                yield* mutate(
-                  (latest) =>
-                    [
-                      undefined,
-                      {
-                        ...patchMessage(latest, topicTask.channelId, topicTask.recordSeq, (msg) =>
-                          msg.card === undefined
-                            ? msg
-                            : { ...msg, card: { ...msg.card, state: "working" } },
-                        ),
-                        tasks: latest.tasks.map((candidate) =>
-                          candidate.id === topicTask.id
-                            ? {
-                                ...withoutEndedAt(candidate),
-                                status: "running",
-                                answerSeq: message.seq,
-                              }
-                            : candidate,
-                        ),
-                      },
-                    ] as const,
-                );
+              if (underWay) {
+                enqueuePendingBatch(topicTask.threadId, {
+                  kind: "topic",
+                  assistant: doer,
+                  channelId: input.channelId,
+                  thread: topicTask.recordSeq,
+                  taskId: topicTask.id,
+                  target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
+                  message,
+                });
+                return yield* current;
               }
+              yield* mutate(
+                (latest) =>
+                  [
+                    undefined,
+                    {
+                      ...patchMessage(latest, topicTask.channelId, topicTask.recordSeq, (msg) =>
+                        msg.card === undefined
+                          ? msg
+                          : { ...msg, card: { ...msg.card, state: "working" } },
+                      ),
+                      tasks: latest.tasks.map((candidate) =>
+                        candidate.id === topicTask.id
+                          ? {
+                              ...withoutEndedAt(candidate),
+                              status: "running",
+                              answerSeq: message.seq,
+                            }
+                          : candidate,
+                      ),
+                    },
+                  ] as const,
+              );
               yield* take({
                 assistant: doer,
                 channelId: input.channelId,
@@ -1853,9 +2008,7 @@ const make = Effect.gen(function* () {
                 target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
                 thread: topicTask.recordSeq,
                 taskId: topicTask.id,
-                prompt: underWay
-                  ? `用户在任务话题里补充了：\n\n${text}`
-                  : `用户在任务「${topicTask.title}」的话题里接着说：\n\n${text}\n\n请按新要求继续处理并交付；第一段写结论会回显到主线。`,
+                prompt: `用户在任务「${topicTask.title}」的话题里接着说：\n\n${text}\n\n请按新要求继续处理并交付；第一段写结论会回显到主线。`,
               }).pipe(
                 Effect.catch((error) =>
                   post({

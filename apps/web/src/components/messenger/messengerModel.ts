@@ -102,6 +102,8 @@ export interface MxMessage {
   kind: MxMessageKind;
   /** The message this one answers. */
   replyTo?: number;
+  /** All request seqs answered together when multiple consecutive messages were batched. */
+  replyToSeqs?: number[];
   mentions?: string[];
   /** Set when this is inside a topic: the message the topic hangs under. */
   thread?: number;
@@ -188,9 +190,11 @@ export function roomMessages(space: MxSpace, roomId: string, thread?: number): M
 }
 
 /** The replies a message has in its topic. */
-export function threadReplies(space: MxSpace, root: number): MxMessage[] {
+export function threadReplies(space: MxSpace, root: number, roomId?: string): MxMessage[] {
   return space.messages
-    .filter((message) => message.thread === root)
+    .filter(
+      (message) => message.thread === root && (roomId === undefined || message.roomId === roomId),
+    )
     .sort((left, right) => left.seq - right.seq);
 }
 

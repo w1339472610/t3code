@@ -28,7 +28,7 @@ export function ThreadPanel(props: {
   const flash = useFlash();
   const [briefOpen, setBriefOpen] = useState(false);
   const task = root.task;
-  const replies = threadReplies(space, root.seq);
+  const replies = threadReplies(space, root.seq, props.room.id);
   const scroll = useAutoScroll();
   const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
   const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
@@ -119,7 +119,7 @@ export function ThreadPanel(props: {
           )}
         </div>
       )}
-      <div className="mx-scroll" key={root.seq} ref={scroll}>
+      <div className="mx-scroll" key={`scroll-${props.room.id}-${root.seq}`} ref={scroll}>
         <div className="mx-scroll-inner">
           {origin !== undefined ? (
             <MessageItem
@@ -167,7 +167,7 @@ export function ThreadPanel(props: {
         </div>
       </div>
       <MessengerComposer
-        key={root.seq}
+        key={`composer-${props.room.id}-${root.seq}`}
         space={space}
         room={props.room}
         actions={actions}

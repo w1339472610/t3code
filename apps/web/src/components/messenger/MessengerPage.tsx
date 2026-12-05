@@ -519,6 +519,7 @@ export function MessengerPage(props: {
               panel === "thread" &&
               root !== undefined && (
                 <ThreadPanel
+                  key={`${room.id}:${root.seq}`}
                   space={space}
                   room={room}
                   root={root}

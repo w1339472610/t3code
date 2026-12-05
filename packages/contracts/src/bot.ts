@@ -148,6 +148,8 @@ export const BotMessage = Schema.Struct({
   text: Schema.String,
   /** The message this one answers. */
   replyTo: Schema.optionalKey(Schema.Number),
+  /** All request seqs answered together when multiple consecutive messages were batched in one turn. */
+  replyToSeqs: Schema.optionalKey(Schema.Array(Schema.Number)),
   /** Thread root seq (one level deep), when posted inside a topic. */
   thread: Schema.optionalKey(Schema.Number),
   mentions: Schema.Array(Schema.String),

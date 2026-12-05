@@ -87,7 +87,7 @@ export function MessengerList(props: {
     .filter(({ task }) => !(task.archived === true))
     .filter(
       ({ task, recordSeq }) =>
-        threadReplies(space, recordSeq).length > 0 || task.status === "running",
+        threadReplies(space, recordSeq, task.roomId).length > 0 || task.status === "running",
     )
     .filter(() => kind === "话题")
     .filter(({ task }) => matches(task.title));
@@ -216,7 +216,7 @@ export function MessengerList(props: {
         ))}
         {topics.map(({ task, recordSeq }) => {
           const doer = space.assistants.find((assistant) => assistant.id === task.doerId);
-          const last = threadReplies(space, recordSeq).at(-1);
+          const last = threadReplies(space, recordSeq, task.roomId).at(-1);
           return (
             <button
               type="button"
