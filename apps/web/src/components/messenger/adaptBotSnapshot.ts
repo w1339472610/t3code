@@ -1,0 +1,186 @@
+import type { BotSnapshot, BotTask } from "@t3tools/contracts";
+
+import { botLook } from "./Faces";
+import {
+  ME,
+  type MxAssistant,
+  type MxMessage,
+  type MxMessageKind,
+  type MxRoom,
+  type MxSpace,
+  type MxTask,
+} from "./messengerModel";
+
+function parseTime(iso: string | undefined, fallback: number): number {
+  if (iso === undefined) return fallback;
+  const parsed = Date.parse(iso);
+  return Number.isNaN(parsed) ? fallback : parsed;
+}
+
+function adaptTask(task: BotTask, now: number): MxTask {
+  return {
+    id: task.id,
+    title: task.title,
+    requesterId: task.requesterId,
+    doerId: task.doerId,
+    roomId: task.channelId,
+    status: task.status === "stopped" ? "failed" : task.status,
+    brief: task.brief,
+    ...(task.step === undefined
+      ? {}
+      : {
+          step: {
+            index: task.step.index,
+            total: task.step.total,
+            label: task.step.label,
+            since: parseTime(task.step.since, now),
+          },
+        }),
+    ...(task.result === undefined ? {} : { result: task.result }),
+    startedAt: parseTime(task.createdAt, now),
+    ...(task.endedAt === undefined ? {} : { endedAt: parseTime(task.endedAt, now) }),
+    ...(task.archived === undefined ? {} : { archived: task.archived }),
+    ...(task.threadId !== null ? { sessionTitle: task.title } : {}),
+    threadId: task.threadId,
+  };
+}
+
+/** Projects the server's `BotSnapshot` into the `MxSpace` shape the messenger UI renders. */
+export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
+  const assistants: MxAssistant[] = snapshot.assistants.map((assistant) => {
+    const look = botLook(assistant.id);
+    return {
+      id: assistant.id,
+      name: assistant.name,
+      tagline: assistant.tagline,
+      canDispatch: assistant.canDispatch,
+      ink: look.ink,
+      shape: look.shape,
+    };
+  });
+
+  const tasksById = new Map<string, MxTask>();
+  for (const task of snapshot.tasks) {
+    tasksById.set(task.id, adaptTask(task, now));
+  }
+
+  const messages: MxMessage[] = snapshot.messages.map((message) => {
+    const card = message.card;
+    const task = card?.taskId === undefined ? undefined : tasksById.get(card.taskId);
+    let kind: MxMessageKind = "text";
+    if (card?.kind === "task") kind = "dispatch";
+    else if (
+      card?.kind === "answer" ||
+      card?.kind === "task-result" ||
+      card?.kind === "task-report"
+    ) {
+      kind = "answer";
+    }
+
+    const text =
+      message.text !== ""
+        ? message.text
+        : card?.state === "failed" && card.reason !== undefined
+          ? `（这一轮没完成：${card.reason}）`
+          : "";
+
+    const wrapAsk =
+      ((card?.kind === "task" && card.wrapReason !== undefined) ||
+        card?.kind === "task-report" ||
+        (card?.kind === "task-result" && message.thread === undefined)) &&
+      task !== undefined &&
+      task.status === "done" &&
+      task.archived !== true
+        ? (card.wrapReason ?? task.title)
+        : undefined;
+
+    return {
+      seq: message.seq,
+      roomId: message.channelId,
+      by: message.by === "user" ? ME : message.by,
+      ...(message.via === undefined ? {} : { via: message.via }),
+      at: parseTime(message.createdAt, now),
+      text,
+      kind,
+      ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }),
+      ...(message.thread === undefined ? {} : { thread: message.thread }),
+      ...(message.mentions.length > 0 ? { mentions: [...message.mentions] } : {}),
+      ...(card === undefined ? {} : { state: card.state }),
+      ...(card !== undefined && card.notes.length > 0 ? { notes: [...card.notes] } : {}),
+      ...(card?.trail !== undefined && card.trail.length > 0
+        ? {
+            trail: card.trail.map((step) => ({
+              k: step.k,
+              ...(step.target === undefined ? {} : { target: step.target }),
+              ...(step.failed === undefined ? {} : { failed: step.failed }),
+            })),
+          }
+        : {}),
+      ...(card?.statusText === undefined ? {} : { statusText: card.statusText }),
+      ...(card?.waiting === undefined ? {} : { waiting: card.waiting }),
+      ...(card?.tookMs === undefined ? {} : { tookMs: card.tookMs }),
+      ...(message.choice === undefined
+        ? {}
+        : {
+            choice: {
+              title: message.choice.title,
+              options: message.choice.options.map((opt) => ({
+                label: opt.label,
+                ...(opt.desc === undefined ? {} : { desc: opt.desc }),
+                ...(opt.recommended === undefined ? {} : { recommended: opt.recommended }),
+              })),
+              ...(message.choice.answer === undefined ? {} : { answer: message.choice.answer }),
+            },
+          }),
+      ...(message.reacts === undefined || message.reacts.length === 0
+        ? {}
+        : {
+            reacts: message.reacts.map((react) => ({
+              word: react.word,
+              who: react.who.map((id) => (id === "user" ? ME : id)),
+            })),
+          }),
+      ...(task === undefined ? {} : { task }),
+      ...(wrapAsk === undefined ? {} : { wrapAsk }),
+    };
+  });
+
+  const lastAtByRoom = new Map<string, number>();
+  const unreadByRoom = new Map<string, number>();
+  const readSeqByRoom = new Map<string, number>();
+  for (const channel of snapshot.channels) {
+    readSeqByRoom.set(channel.id, channel.readSeq ?? 0);
+  }
+  for (const message of snapshot.messages) {
+    const at = parseTime(message.createdAt, now);
+    const prev = lastAtByRoom.get(message.channelId) ?? 0;
+    if (at > prev) lastAtByRoom.set(message.channelId, at);
+    if (message.by !== "user" && message.seq > (readSeqByRoom.get(message.channelId) ?? 0)) {
+      unreadByRoom.set(message.channelId, (unreadByRoom.get(message.channelId) ?? 0) + 1);
+    }
+  }
+
+  const allAssistantIds = assistants.map((assistant) => assistant.id);
+  const rooms: MxRoom[] = snapshot.channels.map((channel) => {
+    const kind = channel.kind ?? "channel";
+    return {
+      id: channel.id,
+      kind,
+      title: channel.name,
+      ...(channel.assistantId === undefined ? {} : { assistantId: channel.assistantId }),
+      members:
+        kind === "dm" && channel.assistantId !== undefined
+          ? [ME, channel.assistantId]
+          : [ME, ...allAssistantIds],
+      lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
+      unread: unreadByRoom.get(channel.id) ?? 0,
+    };
+  });
+
+  return {
+    assistants,
+    rooms,
+    messages,
+    now,
+  };
+}

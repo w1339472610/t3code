@@ -159,6 +159,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       historyOrigin: "v1_import",
       linkOrigin,
       tags: ["private"],
+      botOrigin: { channelId: "channel-1", assistantId: "dev", kind: "task", taskId: "task-1" },
     };
     const sourceRun = makeSourceRun("completed");
     const result = yield* planFork(sourceRun, {
@@ -175,6 +176,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.isUndefined(result.targetThread.handoff);
+    // A fork is the user's own thread, not one the Mira Bot layer owns.
+    assert.isUndefined(result.targetThread.botOrigin);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);

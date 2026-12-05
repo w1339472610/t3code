@@ -10,7 +10,7 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import { isBotChannelThread, isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   type EnvironmentId,
   type ScopedThreadRef,
@@ -535,6 +535,7 @@ function CommandPaletteContent() {
       .filter(
         (thread) =>
           thread.archivedAt === null &&
+          !isBotChannelThread(thread) &&
           !isShownUnderParent(
             { environmentId: thread.environmentId, threadId: thread.id },
             thread.lineage,

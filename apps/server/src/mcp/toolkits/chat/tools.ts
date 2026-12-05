@@ -1,0 +1,227 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as Context from "effect/Context";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+
+import { Bot, isBotTaskThread, isBotThread } from "../../../bot/Bot.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const callingThreadId = (): string | undefined => {
+  const fiber = Fiber.getCurrent();
+  const scope =
+    (fiber && Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext)) ??
+    undefined;
+  return scope?.thread?.threadId;
+};
+
+/**
+ * `McpSchema.EnabledWhen`: these tools speak for a thread the bot layer runs. Every other thread
+ * of the environment shares this MCP server, and to it they would only be noise.
+ */
+export const insideSpace = (): boolean => {
+  const id = callingThreadId();
+  return id !== undefined && isBotThread(id);
+};
+
+/** Only channel/DM coordinator threads dispatch or steer tasks; task threads execute work. */
+const insideChannelSpace = (): boolean => {
+  const id = callingThreadId();
+  return id !== undefined && isBotThread(id) && !isBotTaskThread(id);
+};
+
+/** Only task threads can mark their own task wrapped for archiving. */
+const insideTaskSpace = (): boolean => {
+  const id = callingThreadId();
+  return id !== undefined && isBotTaskThread(id);
+};
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [McpInvocationContext.McpInvocationContext, Bot],
+};
+
+const ChatReplyTool = Tool.make("chat_reply", {
+  ...shared,
+  description:
+    "Send one short progress line to the channel where the person who asked is watching: what is done, what you are doing now. It is not the answer; the last text of your turn still is.",
+  parameters: Schema.Struct({ text: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Send a progress note")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatStartTaskTool = Tool.make("chat_start_task", {
+  ...shared,
+  description:
+    "Hand a piece of work to another assistant. It runs in a thread of its own with its own topic; its first paragraph echoes back to the main flow when done. After calling it, end your turn: `say` is your answer. `title`: one line. `brief`: background, what is wanted and how to check it. `say`: a sentence or two to the person, naming who does it. `assistant`: that assistant's id.",
+  parameters: Schema.Struct({
+    title: Schema.String,
+    brief: Schema.String,
+    say: Schema.String,
+    assistant: Schema.optional(Schema.String),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Hand work to an assistant")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
+const ChatTellTaskTool = Tool.make("chat_tell_task", {
+  ...shared,
+  description:
+    "Pass more words to a task: while it runs they join its turn, after it ended (unless archived) it is taken up again. `task`: the id `chat_tasks` shows, or the task's title.",
+  parameters: Schema.Struct({ task: Schema.String, text: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Add to a task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
+const ChatTasksTool = Tool.make("chat_tasks", {
+  ...shared,
+  description:
+    "List the tasks of this space, newest first: who handed each out, who does it, how it stands, and its result.",
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "List tasks")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatHistoryTool = Tool.make("chat_history", {
+  ...shared,
+  description:
+    "Read what was said in a channel of this space, oldest first. No arguments: your channel, the last 30 messages. `channel`: a channel's id or name. `limit`: how many messages.",
+  parameters: Schema.Struct({
+    channel: Schema.optional(Schema.String),
+    limit: Schema.optional(Schema.Number),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Read a channel")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const TaskWrapTool = Tool.make("task_wrap", {
+  ...shared,
+  description:
+    "Mark this task as wrapped when the work is done and nothing waits on the person. The person then sees an archive prompt under your report.",
+  parameters: Schema.Struct({ why: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Wrap finished task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideTaskSpace);
+
+const RulesAddTool = Tool.make("rules_add", {
+  ...shared,
+  description:
+    "Record one standing rule (规矩) the person asked you to keep from now on (e.g. 「以后……」「别再……」). One plain sentence.",
+  parameters: Schema.Struct({ rule: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Add standing rule")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const RulesRemoveTool = Tool.make("rules_remove", {
+  ...shared,
+  description: "Remove a standing rule by its 1-based index when the person takes it back.",
+  parameters: Schema.Struct({ index: Schema.Number }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Remove standing rule")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const NotesAddTool = Tool.make("notes_add", {
+  ...shared,
+  description:
+    "Append a lasting line to your cross-session notes (`lessons` for pitfalls/corrections, `background` for project facts/preferences). Never record secrets.",
+  parameters: Schema.Struct({
+    section: Schema.Literals(["lessons", "background"]),
+    text: Schema.String,
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Add assistant note")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const NotesFixTool = Tool.make("notes_fix", {
+  ...shared,
+  description:
+    "Update or remove an outdated line in your cross-session notes matching `match`. Leave `replacement` empty to delete it.",
+  parameters: Schema.Struct({
+    section: Schema.Literals(["lessons", "background"]),
+    match: Schema.String,
+    replacement: Schema.optional(Schema.String),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Fix assistant note")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatCardTool = Tool.make("chat_card", {
+  ...shared,
+  description:
+    "Post an interactive choice card to the current channel or task topic so the person can answer with one click instead of typing. End your turn after posting it.",
+  parameters: Schema.Struct({
+    title: Schema.String,
+    options: Schema.Array(
+      Schema.Struct({
+        label: Schema.String,
+        desc: Schema.optionalKey(Schema.String),
+        recommended: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Post a choice card")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatSearchTool = Tool.make("chat_search", {
+  ...shared,
+  description:
+    "Search messages across all channels and task topics in this space by keyword, returning `<channelId>#<seq>` addresses and excerpts.",
+  parameters: Schema.Struct({
+    query: Schema.String,
+    limit: Schema.optional(Schema.Number),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Search space messages")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+export const ChatToolkit = Toolkit.make(
+  ChatReplyTool,
+  ChatCardTool,
+  ChatSearchTool,
+  ChatStartTaskTool,
+  ChatTellTaskTool,
+  ChatTasksTool,
+  ChatHistoryTool,
+  TaskWrapTool,
+  RulesAddTool,
+  RulesRemoveTool,
+  NotesAddTool,
+  NotesFixTool,
+);

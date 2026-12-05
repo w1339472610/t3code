@@ -100,11 +100,13 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         });
       }
       // The remote parent delegated the source thread, not its forks.
-      // Nor is a fork a step of the run its source was one of, or part of its move.
+      // Nor is a fork a step of the run its source was one of, part of its move, or the Mira
+      // Bot layer's own conversation.
       const {
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
+        botOrigin: _botOrigin,
         ...inherited
       } = input.sourceProjection.thread;
       const targetThread: OrchestrationV2AppThread = {

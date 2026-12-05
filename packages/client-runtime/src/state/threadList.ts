@@ -16,7 +16,7 @@ import {
   type ThreadSearchShell,
 } from "./threadSearch.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
-import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
+import { isBotChannelThread, isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -39,6 +39,7 @@ export type VisibleThreadListThread = Pick<
 > & {
   readonly projectId: string;
   readonly handoff?: EnvironmentThreadShell["handoff"];
+  readonly botOrigin?: EnvironmentThreadShell["botOrigin"];
 };
 
 export interface FilterVisibleThreadListOptions {
@@ -96,8 +97,8 @@ export function createMemoizedSettledThreadSorter<
 /**
  * Visible threads for a thread list: unarchived, not shown under a listed parent
  * (subagents, side chats, or delegated tasks in `delegatedUnderParent`), within
- * the optional environment/project scope, and without departed handoff copies
- * whose continuation is also listed.
+ * the optional environment/project scope, without departed handoff copies
+ * whose continuation is also listed, and without a Mira Bot channel's own threads.
  */
 export function filterVisibleThreadListThreads<T extends VisibleThreadListThread>(
   threads: readonly T[],
@@ -114,6 +115,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         thread.lineage,
         delegatedUnderParent,
       ) &&
+      !isBotChannelThread(thread) &&
       (environmentId === null || thread.environmentId === environmentId) &&
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),

@@ -625,6 +625,8 @@ export default defineConfig({
           "**/{test-fixtures,*TestFixtures}.ts",
           "apps/mobile/src/features/development/**",
           "packages/client-runtime/src/rpc/**",
+          // Mira Bot's space is written in Chinese on purpose and has no catalog yet.
+          "apps/web/src/components/messenger/**",
         ],
         rules: { "t3code/no-untranslated-copy": "error" },
       },

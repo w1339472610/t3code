@@ -576,6 +576,26 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("carries a Mira Bot origin to the thread's shell", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const botOrigin = {
+      channelId: "channel-1",
+      assistantId: "dev",
+      kind: "task" as const,
+      taskId: "task-1",
+    };
+    yield* launches.launch({
+      ...launchInput({ command: "command:bot-task", thread: "thread:bot-task" }),
+      botOrigin,
+    });
+    const shell = yield* threads.getThreadShell(ThreadId.make("thread:bot-task"));
+    assert.deepEqual(shell?.botOrigin, botOrigin);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(

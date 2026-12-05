@@ -223,6 +223,35 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("keeps a Mira Bot channel's conversation out of navigation while its tasks stay", () => {
+    const { registry, threads, snapshotAtom } = makeHarness();
+    const owned = (id: string, kind: "channel" | "task") => ({
+      ...v2ThreadShell,
+      id: ThreadId.make(id),
+      lineage: { ...v2ThreadShell.lineage, rootThreadId: ThreadId.make(id) },
+      botOrigin: { channelId: "channel-1", assistantId: "dev", kind },
+    });
+    const channel = owned("bot:channel-1:dev", "channel");
+    const task = owned("bot:task:1", "task");
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [v2ThreadShell, channel, task],
+    });
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    expect(registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id)).toEqual([
+      v2ThreadShell.id,
+      task.id,
+    ]);
+    // Point reads stay complete, so nothing mistakes the channel's thread for a missing one.
+    expect(registry.get(threads.threadShellsAtom).map((thread) => thread.id)).toEqual([
+      v2ThreadShell.id,
+      channel.id,
+      task.id,
+    ]);
+    dispose();
+    registry.dispose();
+  });
+
   it("keeps a live subagent question inside the parent without flagging its thread", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const root = v2ThreadShell;
@@ -930,5 +959,38 @@ describe("filterVisibleThreadListThreads", () => {
     expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
       "thread-left",
     ]);
+  });
+
+  it("leaves a Mira Bot channel's conversation out and keeps a dispatched task", () => {
+    const thread = (id: string, botOrigin?: { readonly kind: "channel" | "task" }) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      projectId: "project",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+      botOrigin:
+        botOrigin === undefined
+          ? null
+          : { channelId: "channel-1", assistantId: "dev", ...botOrigin },
+    });
+    const ids = (entries: ReadonlyArray<{ readonly id: string }>) =>
+      entries.map((entry) => entry.id);
+    expect(
+      ids(
+        filterVisibleThreadListThreads([
+          thread("bot:channel-1:dev", { kind: "channel" }),
+          thread("bot:task:1", { kind: "task" }),
+          thread("0d2f4c6e"),
+        ]),
+      ),
+    ).toEqual(["bot:task:1", "0d2f4c6e"]);
+    // A thread stamped before its origin was recorded still says which it is by its id.
+    expect(
+      ids(filterVisibleThreadListThreads([thread("bot:channel-1:dev"), thread("bot:task:2")])),
+    ).toEqual(["bot:task:2"]);
   });
 });

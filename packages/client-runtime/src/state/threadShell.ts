@@ -71,6 +71,18 @@ export function isShownUnderParent(
 }
 
 /**
+ * A Mira Bot channel's own conversation, which the space shows in that channel, so thread lists
+ * leave it out. A dispatched task keeps its row: it is work like any other thread.
+ */
+export function isBotChannelThread(
+  thread: Pick<EnvironmentThreadShell, "id"> & Partial<Pick<EnvironmentThreadShell, "botOrigin">>,
+): boolean {
+  if (thread.botOrigin?.kind === "channel") return true;
+  if (thread.botOrigin?.kind === "task") return false;
+  return thread.id.startsWith("bot:") && !thread.id.startsWith("bot:task:");
+}
+
+/**
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move.
@@ -923,6 +935,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (
           thread.archivedAt !== null ||
           isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent) ||
+          isBotChannelThread(thread) ||
           hidden.has(threadKey({ environmentId, threadId: thread.id }))
         ) {
           continue;

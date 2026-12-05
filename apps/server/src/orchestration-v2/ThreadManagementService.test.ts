@@ -87,6 +87,8 @@ it("stamps authoritative provenance on commands that create threads or messages"
       workflow: "fix",
       step: "write",
     },
+    // Nor the Mira Bot channel or task that owns a thread.
+    botOrigin: { channelId: "forged", assistantId: "dev", kind: "task", taskId: "forged" },
   };
 
   const stamped = ThreadManagementService.withCreationProvenance(command, {
@@ -101,6 +103,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+  expect(stamped).not.toHaveProperty("botOrigin");
 });
 
 const layerReceiptsTest = CommandReceiptStore.layer.pipe(

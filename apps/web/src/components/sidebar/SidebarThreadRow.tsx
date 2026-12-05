@@ -157,6 +157,7 @@ import {
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
+import { BotFace } from "../messenger/Faces";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
@@ -248,6 +249,16 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
       },
     )}`,
   );
+}
+
+function resolveBotAssistantId(thread: SidebarThreadSummary): string | null {
+  if (thread.botOrigin?.assistantId) return thread.botOrigin.assistantId;
+  if (thread.id.startsWith("bot:task:")) return "dev";
+  if (thread.id.startsWith("bot:")) {
+    const parts = thread.id.split(":");
+    return parts[parts.length - 1] || null;
+  }
+  return null;
 }
 
 // The compact provider's instance badge hangs 0.1875rem past the icon's right and bottom edges.
@@ -1478,6 +1489,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
+  const botAssistantId = resolveBotAssistantId(thread);
+  const botAvatar = botAssistantId ? (
+    <span className="inline-flex shrink-0 items-center" data-testid="sidebar-bot-avatar">
+      <BotFace seed={botAssistantId} size={16} />
+    </span>
+  ) : null;
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
   const runningSubagents = thread.pendingBackgroundTasks.filter(
     (task) => task.kind === "subagent",
@@ -1614,6 +1631,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "agents":
         return (
           <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center gap-1">
+            {botAvatar}
             {providerIcon}
           </span>
         );
