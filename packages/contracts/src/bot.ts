@@ -262,6 +262,11 @@ export const BotCommand = Schema.Union([
     archived: Schema.Boolean,
   }),
   Schema.Struct({
+    type: Schema.Literal("renameTask"),
+    taskId: Schema.String,
+    title: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
     type: Schema.Literal("stopTurn"),
     channelId: Schema.String,
     seq: Schema.Number,

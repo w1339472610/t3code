@@ -2280,6 +2280,35 @@ const make = Effect.gen(function* () {
         }
         return yield* current;
       }
+      case "renameTask": {
+        const before = yield* Ref.get(stateRef);
+        const task = before.tasks.find((candidate) => candidate.id === input.taskId);
+        if (task === undefined) return yield* current;
+        yield* mutate(
+          (state) =>
+            [
+              undefined,
+              {
+                ...state,
+                tasks: state.tasks.map((candidate) =>
+                  candidate.id === input.taskId ? { ...candidate, title: input.title } : candidate,
+                ),
+              },
+            ] as const,
+        );
+        if (task.threadId !== null) {
+          const cmdId = CommandId.make(`bot:rename:${yield* uuid}`);
+          yield* orchestrator
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: cmdId,
+              threadId: ThreadId.make(task.threadId),
+              title: input.title,
+            })
+            .pipe(Effect.ignore);
+        }
+        return yield* current;
+      }
       case "stopTurn": {
         const state = yield* Ref.get(stateRef);
         const targetMsg = findMessage(state, input.channelId, input.seq);
