@@ -4,6 +4,7 @@ import {
   type BotChoiceOption,
   type BotCommand,
   BotError,
+  type BotAssistantId,
   type BotInboxItem,
   type BotMessage,
   type BotSnapshot,
@@ -392,6 +393,15 @@ export class Bot extends Context.Service<
       section: "lessons" | "background",
       match: string,
       replacement: string | undefined,
+    ) => Effect.Effect<string, BotError>;
+    readonly assistantsText: (threadId: string) => Effect.Effect<string, BotError>;
+    readonly saveAssistantFromThread: (
+      threadId: string,
+      assistant: BotAssistant,
+    ) => Effect.Effect<string, BotError>;
+    readonly deleteAssistantFromThread: (
+      threadId: string,
+      id: string,
     ) => Effect.Effect<string, BotError>;
   }
 >()("t3/bot/Bot") {}
@@ -1917,6 +1927,59 @@ const make = Effect.gen(function* () {
       .join("\n");
   });
 
+  /** Only a dispatching coordinator in a channel thread manages the team. */
+  const requireDispatchingChannel = Effect.fn("Bot.requireDispatchingChannel")(function* (
+    threadId: string,
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const context = contextOf(state, threadId);
+    if (context?.kind !== "channel" || context.speaker === undefined)
+      return yield* fail("这个会话不在频道里，管不了助手。");
+    if (!context.speaker.canDispatch)
+      return yield* fail("你没有管助手的权限：请用户在助手设置里改，或交给主管。");
+    return context.speaker;
+  });
+
+  const assistantsText = Effect.fn("Bot.assistantsText")(function* (_threadId: string) {
+    const state = yield* Ref.get(stateRef);
+    const rows = state.assistants.map((assistant) => {
+      const parts = [
+        `${assistant.name}（id: ${assistant.id}）`,
+        assistant.tagline,
+        `canDispatch: ${assistant.canDispatch}`,
+        `runtimeMode: ${assistant.runtimeMode}`,
+        `maxConcurrency: ${assistant.maxConcurrency ?? 2}`,
+        `workspaceRoot: ${assistant.workspaceRoot || "自动"}`,
+        `model: ${assistant.modelSelection ? `${assistant.modelSelection.instanceId}/${assistant.modelSelection.model}` : "默认"}`,
+        `allowCall: ${assistant.allowCall === undefined || assistant.allowCall.length === 0 ? "所有人" : assistant.allowCall.join(", ")}`,
+      ];
+      return `- ${parts.join(" · ")}`;
+    });
+    return `当前助手（${rows.length}）：\n${rows.join("\n")}`;
+  });
+
+  const saveAssistantFromThread = Effect.fn("Bot.saveAssistantFromThread")(function* (
+    threadId: string,
+    assistant: BotAssistant,
+  ) {
+    yield* requireDispatchingChannel(threadId);
+    yield* command({ type: "saveAssistant", assistant });
+    const state = yield* Ref.get(stateRef);
+    const saved = state.assistants.find((candidate) => candidate.id === assistant.id);
+    return saved === undefined
+      ? "保存成功，但读不到最新状态。"
+      : `已保存「${saved.name}」（id: ${saved.id}）。`;
+  });
+
+  const deleteAssistantFromThread = Effect.fn("Bot.deleteAssistantFromThread")(function* (
+    threadId: string,
+    id: string,
+  ) {
+    yield* requireDispatchingChannel(threadId);
+    yield* command({ type: "deleteAssistant", id: id as BotAssistantId });
+    return `已删除助手（id: ${id}）。`;
+  });
+
   const historyText = Effect.fn("Bot.historyText")(function* (
     threadId: string,
     channel: string | undefined,
@@ -2864,6 +2927,9 @@ const make = Effect.gen(function* () {
     removeRule,
     addNote,
     fixNote,
+    assistantsText,
+    saveAssistantFromThread,
+    deleteAssistantFromThread,
   } satisfies Bot["Service"];
 });
 

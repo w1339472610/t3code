@@ -66,4 +66,31 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
   notes_fix: speaks((threadId, { section, match, replacement }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.fixNote(threadId, section, match, replacement)),
   ),
+  chat_assistants: speaks((threadId) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.assistantsText(threadId)),
+  ),
+  chat_save_assistant: speaks((threadId, input) =>
+    Effect.flatMap(Bot.Bot, (bot) =>
+      bot.saveAssistantFromThread(threadId, {
+        id: input.id,
+        name: input.name,
+        tagline: input.tagline ?? "",
+        job: input.job ?? "",
+        ...(input.ways !== undefined && input.ways.length > 0 ? { ways: input.ways } : {}),
+        ...(input.rules !== undefined && input.rules.length > 0 ? { rules: input.rules } : {}),
+        ...(input.needs !== undefined && input.needs !== "" ? { needs: input.needs } : {}),
+        ...(input.allowCall !== undefined && input.allowCall.length > 0
+          ? { allowCall: input.allowCall }
+          : {}),
+        ...(input.maxConcurrency !== undefined ? { maxConcurrency: input.maxConcurrency } : {}),
+        canDispatch: input.canDispatch ?? false,
+        workspaceRoot: input.workspaceRoot ?? "",
+        modelSelection: input.modelSelection ?? null,
+        runtimeMode: input.runtimeMode ?? "approval-required",
+      }),
+    ),
+  ),
+  chat_delete_assistant: speaks((threadId, { id }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.deleteAssistantFromThread(threadId, id)),
+  ),
 });

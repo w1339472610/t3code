@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { BotModelSelection, RuntimeMode } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Context from "effect/Context";
 import * as Fiber from "effect/Fiber";
@@ -211,6 +212,55 @@ const ChatSearchTool = Tool.make("chat_search", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
+const ChatAssistantsTool = Tool.make("chat_assistants", {
+  ...shared,
+  description:
+    "List every assistant in this space with its id, name, tagline, dispatch permission, runtime mode, concurrency, workspace, model and allowlist. You need this before saving or deleting one.",
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "List assistants")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
+const ChatSaveAssistantTool = Tool.make("chat_save_assistant", {
+  ...shared,
+  description:
+    "Create or update an assistant. Existing assistant keeps its id; omit optional fields to clear them. `workspaceRoot`: leave empty for an auto folder. `modelSelection`: leave null for the project default. `allowCall`: empty means this assistant may hand work to anyone. Use `chat_assistants` first to check what exists.",
+  parameters: Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    tagline: Schema.optional(Schema.String),
+    job: Schema.optional(Schema.String),
+    ways: Schema.optional(Schema.Array(Schema.String)),
+    rules: Schema.optional(Schema.Array(Schema.String)),
+    needs: Schema.optional(Schema.String),
+    allowCall: Schema.optional(Schema.Array(Schema.String)),
+    maxConcurrency: Schema.optional(Schema.Number),
+    canDispatch: Schema.optional(Schema.Boolean),
+    workspaceRoot: Schema.optional(Schema.String),
+    modelSelection: Schema.optional(Schema.NullOr(BotModelSelection)),
+    runtimeMode: Schema.optional(RuntimeMode),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Create or update an assistant")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
+const ChatDeleteAssistantTool = Tool.make("chat_delete_assistant", {
+  ...shared,
+  description:
+    "Remove an assistant by id. Built-in assistants cannot be deleted. Its bindings are cleaned up automatically.",
+  parameters: Schema.Struct({ id: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Delete an assistant")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
 export const ChatToolkit = Toolkit.make(
   ChatReplyTool,
   ChatCardTool,
@@ -224,4 +274,7 @@ export const ChatToolkit = Toolkit.make(
   RulesRemoveTool,
   NotesAddTool,
   NotesFixTool,
+  ChatAssistantsTool,
+  ChatSaveAssistantTool,
+  ChatDeleteAssistantTool,
 );
