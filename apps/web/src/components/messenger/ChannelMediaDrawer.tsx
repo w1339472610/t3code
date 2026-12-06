@@ -9,7 +9,7 @@ import {
   LocateFixedIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { formatBytes } from "~/lib/formatBytes";
@@ -251,7 +251,7 @@ export function ChannelMediaDrawer(props: {
 }) {
   const { space, room, environmentId, userName } = props;
   const flash = useFlash();
-  const [tab, setTab] = useState<ChannelMediaKind>(lastMediaTab);
+  const [tab, setTab] = useState<ChannelMediaKind>(() => lastMediaTab);
   const [preview, setPreview] = useState<{
     readonly item: ChannelImageItem;
     readonly src: string | null;
@@ -264,10 +264,10 @@ export function ChannelMediaDrawer(props: {
     link: collection.links.length,
   };
 
-  const selectTab = (next: ChannelMediaKind) => {
-    lastMediaTab = next;
-    setTab(next);
-  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists tab choice for next mount
+  useEffect(() => {
+    lastMediaTab = tab;
+  }, [tab]);
 
   const copyText = (text: string, label: string) => {
     void navigator.clipboard?.writeText(text).then(
@@ -325,7 +325,7 @@ export function ChannelMediaDrawer(props: {
               aria-selected={active}
               className="mx-media-tab"
               data-on={active || undefined}
-              onClick={() => selectTab(entry.key)}
+              onClick={() => setTab(entry.key)}
             >
               <span>{entry.label}</span>
               {count > 0 && <span className="mx-media-tab-count">{count}</span>}
