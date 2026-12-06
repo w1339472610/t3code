@@ -1480,6 +1480,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex: 1;
   min-height: 24px;
   margin-left: -4px;
   padding: 0 4px;
@@ -6976,7 +6978,7 @@
   isolation: isolate;
   border-radius: 16px;
   border: 1px solid color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
-  background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+  background: color-mix(in srgb, var(--surface-raised) var(--glass-opacity), transparent);
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   color: var(--mx-fg);
