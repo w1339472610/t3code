@@ -297,11 +297,13 @@ function TaskReportBubble(props: {
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly actions: MxActions;
   readonly onOpen: () => void;
+  readonly compact?: boolean | undefined;
   readonly markdownContext: MarkdownContext;
 }) {
   const { space, message } = props;
   const task = message.task;
-  const showTopicChip = message.kind === "report" && task !== undefined;
+  const showTopicChip =
+    props.compact !== true && message.kind === "report" && task !== undefined;
   return (
     <div className="mx-bubble" data-kind={message.kind}>
       <QuoteList space={space} quoted={props.quoted} userName={props.userName} />
@@ -927,6 +929,8 @@ export interface MessageItemProps {
   readonly foldedChoice?: MxChoice | undefined;
   /** The card on this message is drawn under the person's answer instead. */
   readonly choiceFolded?: boolean | undefined;
+  readonly compact?: boolean | undefined;
+  readonly avatarSize?: number | undefined;
   readonly onOpenThread: (seq: number) => void;
 }
 
@@ -992,13 +996,14 @@ export function MessageItem(props: MessageItemProps) {
     cwd: sessionRoot,
   };
   const grouped = props.grouped === true;
-  const quotedSeqs = grouped
-    ? []
-    : message.replyToSeqs !== undefined && message.replyToSeqs.length > 0
-      ? [...new Set(message.replyToSeqs)]
-      : message.replyTo !== undefined
-        ? [message.replyTo]
-        : [];
+  const quotedSeqs =
+    grouped || props.compact === true
+      ? []
+      : message.replyToSeqs !== undefined && message.replyToSeqs.length > 0
+        ? [...new Set(message.replyToSeqs)]
+        : message.replyTo !== undefined
+          ? [message.replyTo]
+          : [];
   const quotedList = quotedSeqs
     .map((seq) => space.messages.find((item) => item.seq === seq && item.roomId === message.roomId))
     .filter((item): item is MxMessage => item !== undefined);
@@ -1019,6 +1024,7 @@ export function MessageItem(props: MessageItemProps) {
         quoted={quotedList}
         actions={actions}
         onOpen={openThread}
+        compact={props.compact === true}
         markdownContext={markdownContext}
       />
     );
@@ -1087,7 +1093,10 @@ export function MessageItem(props: MessageItemProps) {
     task !== undefined &&
     (task.status === "running" || task.status === "queued" || task.status === "waiting");
   const showThread =
-    !props.inThread && message.kind !== "report" && (replies.length > 0 || pendingTask);
+    props.compact !== true &&
+    !props.inThread &&
+    message.kind !== "report" &&
+    (replies.length > 0 || pendingTask);
   const showChoice =
     message.choice !== undefined &&
     !props.choiceFolded &&
@@ -1115,7 +1124,7 @@ export function MessageItem(props: MessageItemProps) {
         ) : (
           <IdentityFace
             id={message.by}
-            size={32}
+            size={props.avatarSize ?? 32}
             assistants={space.assistants}
             userName={userName}
             working={working}
@@ -1150,16 +1159,18 @@ export function MessageItem(props: MessageItemProps) {
         <div className="mx-lead">
           <div className="mx-rowline">
             {bubble}
-            <HoverBar
-              space={space}
-              sessions={props.sessions ?? []}
-              message={message}
-              userName={userName}
-              inThread={props.inThread === true}
-              hasThread={showThread || message.kind === "report"}
-              onOpenThread={openThread}
-              actions={actions}
-            />
+            {!props.compact && (
+              <HoverBar
+                space={space}
+                sessions={props.sessions ?? []}
+                message={message}
+                userName={userName}
+                inThread={props.inThread === true}
+                hasThread={showThread || message.kind === "report"}
+                onOpenThread={openThread}
+                actions={actions}
+              />
+            )}
           </div>
           {showChoice && (
             <ChoiceCard

@@ -1,3 +1,16 @@
+import {
+  AGENT_DOCK_FOLLOW_MAIN_DISPLAY_ID,
+  AgentDockEdge,
+  AgentDockPlacement,
+  AgentDockQuickChatScale,
+  AgentDockScale,
+  AgentDockVerticalRatio,
+  DEFAULT_AGENT_DOCK_EDGE,
+  DEFAULT_AGENT_DOCK_PLACEMENT,
+  DEFAULT_AGENT_DOCK_QUICK_CHAT_SCALE,
+  DEFAULT_AGENT_DOCK_SCALE,
+  DEFAULT_AGENT_DOCK_VERTICAL_RATIO,
+} from "./agentDock.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -634,6 +647,35 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   snapShotFlash: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snapShotAnimations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  agentDockEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  agentDockPlacement: AgentDockPlacement.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_DOCK_PLACEMENT)),
+  ),
+  agentDockDisplayId: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(AGENT_DOCK_FOLLOW_MAIN_DISPLAY_ID)),
+  ),
+  agentDockEdge: AgentDockEdge.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_DOCK_EDGE)),
+  ),
+  agentDockScale: AgentDockScale.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_DOCK_SCALE)),
+  ),
+  agentDockQuickChatScale: AgentDockQuickChatScale.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_DOCK_QUICK_CHAT_SCALE)),
+  ),
+  agentDockVerticalRatio: AgentDockVerticalRatio.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_DOCK_VERTICAL_RATIO)),
+  ),
+  agentDockAutoHide: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  agentDockShowEdgeStrip: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  agentDockShowCompletedWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  agentDockShowAgentsWithNewMessages: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  agentDockPinnedAssistantsByEnvironment: Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.String),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   wordWrap: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
@@ -2270,6 +2312,20 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotSound: Schema.optionalKey(SnapShotSound),
   snapShotFlash: Schema.optionalKey(Schema.Boolean),
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
+  agentDockEnabled: Schema.optionalKey(Schema.Boolean),
+  agentDockPlacement: Schema.optionalKey(AgentDockPlacement),
+  agentDockDisplayId: Schema.optionalKey(Schema.String),
+  agentDockEdge: Schema.optionalKey(AgentDockEdge),
+  agentDockScale: Schema.optionalKey(AgentDockScale),
+  agentDockQuickChatScale: Schema.optionalKey(AgentDockQuickChatScale),
+  agentDockVerticalRatio: Schema.optionalKey(AgentDockVerticalRatio),
+  agentDockAutoHide: Schema.optionalKey(Schema.Boolean),
+  agentDockShowEdgeStrip: Schema.optionalKey(Schema.Boolean),
+  agentDockShowCompletedWork: Schema.optionalKey(Schema.Boolean),
+  agentDockShowAgentsWithNewMessages: Schema.optionalKey(Schema.Boolean),
+  agentDockPinnedAssistantsByEnvironment: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  ),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
 });

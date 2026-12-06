@@ -10,6 +10,12 @@ import type {
   BrowserImportSource,
   BrowserImportSourceId,
 } from "./browserImport.ts";
+import type {
+  AgentDockAction,
+  AgentDockOverlayPointerPolicy,
+  AgentDockProjection,
+  DesktopDisplayInfo,
+} from "./agentDock.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
@@ -1267,6 +1273,16 @@ export interface DesktopBridge {
     supportedLocales: () => Promise<readonly string[]>;
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
+  agentDock?: {
+    listDisplays: () => Promise<readonly DesktopDisplayInfo[]>;
+    onDisplaysChanged: (listener: (displays: readonly DesktopDisplayInfo[]) => void) => () => void;
+    pushProjection: (projection: AgentDockProjection) => Promise<void>;
+    getProjection: () => Promise<AgentDockProjection | null>;
+    onProjection: (listener: (projection: AgentDockProjection) => void) => () => void;
+    dispatchAction: (action: AgentDockAction) => Promise<void>;
+    onAction: (listener: (action: AgentDockAction) => void) => () => void;
+    setOverlayPointerPolicy: (policy: AgentDockOverlayPointerPolicy) => Promise<void>;
   };
 }
 
