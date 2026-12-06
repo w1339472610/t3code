@@ -198,10 +198,17 @@ export function threadReplies(space: MxSpace, root: number, roomId?: string): Mx
     .sort((left, right) => left.seq - right.seq);
 }
 
-/** The work on record in the space, newest first. */
+/**
+ * The work on record in the space, newest first: one entry per task, at its `task` card, which is
+ * what the topic's replies hang under. The report a finished task leaves in the main flow carries
+ * the task too, but nothing hangs under it.
+ */
 export function spaceTasks(space: MxSpace): Array<{ task: MxTask; recordSeq: number }> {
   return space.messages
-    .filter((message) => message.task !== undefined && message.thread === undefined)
+    .filter(
+      (message) =>
+        message.kind === "dispatch" && message.task !== undefined && message.thread === undefined,
+    )
     .map((message) => ({ task: message.task as MxTask, recordSeq: message.seq }))
     .sort((left, right) => right.task.startedAt - left.task.startedAt);
 }
