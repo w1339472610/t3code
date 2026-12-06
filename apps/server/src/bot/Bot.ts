@@ -1407,7 +1407,11 @@ const make = Effect.gen(function* () {
         message: last,
         batch: messages,
         quoted:
-          first.replyTo === undefined ? undefined : findMessage(state, channelId, first.replyTo),
+          first.replyTo !== undefined
+            ? findMessage(state, channelId, first.replyTo)
+            : last.thread !== undefined
+              ? findMessage(state, channelId, last.thread)
+              : undefined,
         notesPath: notes.path,
         notesBlock,
         roomsDir: store.roomsDir,
@@ -2085,10 +2089,15 @@ const make = Effect.gen(function* () {
             }
           }
         }
-        // The first assistant named answers; a reply to an assistant's message or a DM reaches it too.
+        const threadRoot =
+          input.thread === undefined
+            ? undefined
+            : findMessage(state, input.channelId, input.thread);
+        // The first assistant named answers; a reply to an assistant's message, a topic on it, or a DM reaches it too.
         const target =
           state.assistants.find((assistant) => assistant.id === mentions[0]) ??
           state.assistants.find((assistant) => assistant.id === quoted?.by) ??
+          state.assistants.find((assistant) => assistant.id === threadRoot?.by) ??
           (channel.kind === "dm" && channel.assistantId !== undefined
             ? state.assistants.find((assistant) => assistant.id === channel.assistantId)
             : undefined);
@@ -2100,6 +2109,7 @@ const make = Effect.gen(function* () {
                 by: target.id,
                 text: "",
                 replyTo: message.seq,
+                ...(input.thread !== undefined ? { thread: input.thread } : {}),
                 mentions: [],
                 card: { kind: "answer", state: "failed", notes: [], reason: error.message },
               }),
