@@ -18,7 +18,11 @@ import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
-import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
+import {
+  type FileSurfaceWorkspace,
+  type RightPanelSurface,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
@@ -62,7 +66,7 @@ interface RightPanelFileProps {
   readonly workspaceRoot: string | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
-  readonly onOpenFile: (relativePath: string) => void;
+  readonly onOpenFile: (relativePath: string, workspace?: FileSurfaceWorkspace) => void;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
@@ -275,17 +279,27 @@ export function RightPanelSurfaceContent(props: {
     case "file": {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
-      if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      const workspaceRoot = surface.workspaceRoot ?? files.workspaceRoot;
+      const projectName = surface.projectName ?? files.projectName;
+      const projectId = (surface.projectId as ProjectId | undefined) ?? files.projectId;
+      if (!attachment && (projectName === null || !workspaceRoot)) return null;
+      const surfaceOriginWorkspace: FileSurfaceWorkspace | undefined = workspaceRoot
+        ? {
+            workspaceRoot,
+            ...(projectName ? { projectName } : {}),
+            ...(projectId ? { projectId } : {}),
+          }
+        : undefined;
       return (
         <Suspense fallback={null}>
           <FilePreviewPanel
             key={`${props.environmentId}:${
-              attachment ? `attachment:${attachment.id}` : files.workspaceRoot
+              attachment ? `attachment:${attachment.id}` : workspaceRoot
             }`}
             environmentId={props.environmentId}
-            cwd={files.workspaceRoot ?? ""}
-            projectName={files.projectName ?? ""}
-            projectId={files.projectId}
+            cwd={workspaceRoot ?? ""}
+            projectName={projectName ?? ""}
+            projectId={projectId}
             threadRef={threadRef}
             composerDraftTarget={props.composerDraftTarget}
             keybindings={props.keybindings}
@@ -295,7 +309,7 @@ export function RightPanelSurfaceContent(props: {
             {...(attachment ? { attachment } : {})}
             revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
-            onOpenFile={files.onOpenFile}
+            onOpenFile={(relativePath) => files.onOpenFile(relativePath, surfaceOriginWorkspace)}
             onAttachFile={files.onAttachFile}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore

@@ -59,6 +59,22 @@ describe("rightPanelStore", () => {
     );
   });
 
+  it("keeps a session hosted in the shared panel until each of its holders has unhosted", () => {
+    const store = useRightPanelStore.getState();
+    const first = hostRightPanel(refB, refA);
+    const second = hostRightPanel(refB, refA);
+    first();
+    store.openFile(refB, "src/app.ts");
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
+      "file:src/app.ts",
+    );
+    second();
+    store.openFile(refB, "other.ts");
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
+      "file:other.ts",
+    );
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({
@@ -1518,5 +1534,39 @@ describe("rightPanelStore", () => {
     store.moveSurfaces(refA, ["terminal:term-1", "diff"], "browser:tab-a");
     expect(surfaceIds()).toEqual(["terminal:term-1", "diff", "browser:tab-a", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+
+  it("preserves a file surface's origin workspace across host routing and folder navigation", () => {
+    const store = useRightPanelStore.getState();
+    const origin = {
+      workspaceRoot: "/work/repo-a",
+      projectName: "repo-a",
+      projectId: "proj-a",
+    };
+    const unhost = hostRightPanel(refA, refB, origin);
+    try {
+      store.openFile(refA, "package.json");
+      const opened = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB)
+        .surfaces[0];
+      expect(opened).toMatchObject({
+        kind: "file",
+        relativePath: "package.json",
+        workspaceRoot: "/work/repo-a",
+        projectName: "repo-a",
+        projectId: "proj-a",
+      });
+
+      store.navigateFolder(refB, "file:package.json", "", "package.json");
+      const explorer = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB)
+        .surfaces[0];
+      expect(explorer).toMatchObject({
+        kind: "files",
+        workspaceRoot: "/work/repo-a",
+        projectName: "repo-a",
+        projectId: "proj-a",
+      });
+    } finally {
+      unhost();
+    }
   });
 });

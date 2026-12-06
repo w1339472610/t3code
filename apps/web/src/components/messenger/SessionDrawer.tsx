@@ -1,11 +1,11 @@
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ArrowUpRightIcon, ChevronLeftIcon, XIcon } from "lucide-react";
 
 import ChatView from "~/components/ChatView";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import type { SideChatParentPanel } from "~/lib/sideChatPane";
+import { globalRightPanelRef } from "~/rightPanelStore";
 
 import type { MxRoom, MxTask } from "./messengerModel";
 
@@ -30,10 +30,9 @@ export function SessionDrawer(props: {
   const { environmentId, room, task } = props;
   const threadId = task.threadId;
   if (!threadId) return null;
-  // The drawer is no thread's panel, so the session is its own host; the diff panel and the
-  // terminal drawer belong to the full thread view, which the header opens.
+  // Route file/PR/preview clicks from the embedded session into the global right panel.
   const embeddedPanel: SideChatParentPanel = {
-    hostRef: scopeThreadRef(environmentId, ThreadId.make(threadId)),
+    hostRef: globalRightPanelRef(environmentId),
     openToolDiff() {},
     runShellCommand() {},
   };

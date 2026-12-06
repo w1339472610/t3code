@@ -45,6 +45,12 @@ export interface DeviceTabTarget {
   name: string;
 }
 
+export interface FileSurfaceWorkspace {
+  readonly workspaceRoot: string;
+  readonly projectName?: string | null;
+  readonly projectId?: string | null;
+}
+
 export type RightPanelSurface =
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
@@ -63,6 +69,10 @@ export type RightPanelSurface =
       kind: "files";
       /** Set when breadcrumbs moved a folder browser up to the workspace root. */
       folderTrail?: string;
+      /** Origin workspace so a global panel tab keeps reading its own directory across thread switches. */
+      workspaceRoot?: string;
+      projectName?: string;
+      projectId?: string;
     }
   | {
       id: `file:${string}` | `attachment:${string}`;
@@ -73,6 +83,10 @@ export type RightPanelSurface =
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
+      /** Origin workspace so a global panel tab keeps reading its own directory across thread switches. */
+      workspaceRoot?: string;
+      projectName?: string;
+      projectId?: string;
     }
   | {
       id: `pull-request:${string}`;
@@ -158,6 +172,25 @@ export const WORKFLOWS_PANEL_REF = scopeThreadRef(
   ThreadId.make("workflows-panel"),
 );
 
+/** Workspace-wide right panel shared across Mira Bot (/space) and session views. */
+export const GLOBAL_RIGHT_PANEL_THREAD_ID = ThreadId.make("global-right-panel");
+
+const globalRightPanelRefs = new Map<EnvironmentId, ScopedThreadRef>();
+
+/** The same ref every time, so a component that takes it stays memoized across renders. */
+export function globalRightPanelRef(environmentId: EnvironmentId): ScopedThreadRef {
+  let ref = globalRightPanelRefs.get(environmentId);
+  if (ref === undefined) {
+    ref = scopeThreadRef(environmentId, GLOBAL_RIGHT_PANEL_THREAD_ID);
+    globalRightPanelRefs.set(environmentId, ref);
+  }
+  return ref;
+}
+
+export function isGlobalRightPanelRef(ref: ScopedThreadRef | null | undefined): boolean {
+  return ref != null && ref.threadId === GLOBAL_RIGHT_PANEL_THREAD_ID;
+}
+
 /**
  * The pull-request, issues and workflows pages' shared panels are session
  * state: reopening the app should show the list, not last session's tabs and detail fetches.
@@ -208,6 +241,7 @@ interface RightPanelStoreState {
       RightPanelKind,
       "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
+    workspace?: FileSurfaceWorkspace,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
@@ -217,7 +251,12 @@ interface RightPanelStoreState {
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
-  openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
+  openFile: (
+    ref: ScopedThreadRef,
+    relativePath: string,
+    line?: number,
+    workspace?: FileSurfaceWorkspace,
+  ) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -305,6 +344,11 @@ interface RightPanelStoreState {
     open: boolean,
   ) => void;
   toggleThreadPanel: (ref: ScopedThreadRef, presentation: ThreadPanelPresentation) => void;
+  absorbThreadIntoHost: (
+    guest: ScopedThreadRef,
+    host: ScopedThreadRef,
+    guestWorkspace?: FileSurfaceWorkspace,
+  ) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
 
@@ -556,13 +600,62 @@ const automaticUpdate = (
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
 const panelHosts = new Map<string, ScopedThreadRef>();
+const panelWorkspaces = new Map<string, FileSurfaceWorkspace>();
+const panelHostHolders = new Map<string, number>();
 
-/** Routes `guest`'s panel actions to `host`'s panel until the returned cleanup runs. */
-export function hostRightPanel(guest: ScopedThreadRef, host: ScopedThreadRef): () => void {
+function workspaceFields(workspace: FileSurfaceWorkspace | undefined): {
+  workspaceRoot?: string;
+  projectName?: string;
+  projectId?: string;
+} {
+  if (!workspace?.workspaceRoot) return {};
+  return {
+    workspaceRoot: workspace.workspaceRoot,
+    ...(workspace.projectName ? { projectName: workspace.projectName } : {}),
+    ...(workspace.projectId ? { projectId: workspace.projectId } : {}),
+  };
+}
+
+function surfaceWorkspace(
+  surface: Pick<
+    Extract<RightPanelSurface, { kind: "file" | "files" }>,
+    "workspaceRoot" | "projectName" | "projectId"
+  >,
+): FileSurfaceWorkspace | undefined {
+  if (!surface.workspaceRoot) return undefined;
+  return {
+    workspaceRoot: surface.workspaceRoot,
+    ...(surface.projectName ? { projectName: surface.projectName } : {}),
+    ...(surface.projectId ? { projectId: surface.projectId } : {}),
+  };
+}
+
+/**
+ * Routes `guest`'s panel actions to `host`'s panel until every caller's cleanup has run, so
+ * the messages of one session each keep it hosted without unhooks from the others.
+ */
+export function hostRightPanel(
+  guest: ScopedThreadRef,
+  host: ScopedThreadRef,
+  workspace?: FileSurfaceWorkspace,
+): () => void {
   const guestKey = scopedThreadKey(guest);
   panelHosts.set(guestKey, host);
+  panelHostHolders.set(guestKey, (panelHostHolders.get(guestKey) ?? 0) + 1);
+  if (workspace?.workspaceRoot) {
+    panelWorkspaces.set(guestKey, workspace);
+  } else {
+    panelWorkspaces.delete(guestKey);
+  }
   return () => {
-    if (panelHosts.get(guestKey) === host) panelHosts.delete(guestKey);
+    const holders = (panelHostHolders.get(guestKey) ?? 0) - 1;
+    if (holders > 0) {
+      panelHostHolders.set(guestKey, holders);
+      return;
+    }
+    panelHostHolders.delete(guestKey);
+    panelHosts.delete(guestKey);
+    panelWorkspaces.delete(guestKey);
   };
 }
 
@@ -931,16 +1024,25 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         return opened;
       },
-      open: (ref, kind) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+      open: (ref, kind, workspace) =>
+        set((state) => {
+          const guestKey = scopedThreadKey(ref);
+          const resolvedWorkspace = workspace ?? panelWorkspaces.get(guestKey);
+          return userAction(state, guestKey, (current) => {
             if (kind === "preview") {
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
             }
+            if (kind === "files") {
+              return upsertSurface(current, {
+                id: "files",
+                kind: "files",
+                ...workspaceFields(resolvedWorkspace),
+              });
+            }
             return upsertSurface(current, singletonSurface(kind));
-          }),
-        ),
+          });
+        }),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
@@ -1120,11 +1222,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+      openFile: (ref, requestedPath, line, workspace) =>
+        set((state) => {
+          const guestKey = scopedThreadKey(ref);
+          const resolvedWorkspace = workspace ?? panelWorkspaces.get(guestKey);
+          return userAction(state, guestKey, (current) => {
             if (requestedPath === ".") {
-              return upsertSurface(current, singletonSurface("files"));
+              return upsertSurface(current, {
+                id: "files",
+                kind: "files",
+                ...workspaceFields(resolvedWorkspace),
+              });
             }
             // Workspace entry paths use '/', including on Windows.
             const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
@@ -1138,11 +1246,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
                 surface.id === surfaceId && surface.kind === "file",
             );
-            const surface = fileSurface(
-              relativePath,
-              normalizeRevealLine(line),
-              ++lastFileRevealRequestId,
-            );
+            const effectiveWorkspace =
+              resolvedWorkspace ?? (existing ? surfaceWorkspace(existing) : undefined);
+            const surface: RightPanelSurface = {
+              ...fileSurface(relativePath, normalizeRevealLine(line), ++lastFileRevealRequestId),
+              ...workspaceFields(effectiveWorkspace),
+            };
             return {
               ...current,
               isOpen: true,
@@ -1153,19 +1262,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                   )
                 : [...withoutStandaloneExplorer, surface],
             };
-          }),
-        ),
+          });
+        }),
       navigateFolder: (ref, surfaceId, relativePath, folderTrail, keepSource = false) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0) return current;
+            const source = current.surfaces[index]!;
+            const inheritedWorkspace =
+              source.kind === "file" || source.kind === "files"
+                ? workspaceFields(surfaceWorkspace(source))
+                : {};
             const trail = folderTrail === relativePath ? {} : { folderTrail };
             const target: RightPanelSurface =
               relativePath === ""
-                ? { ...singletonSurface("files"), ...trail }
-                : { ...fileSurface(relativePath, null, 1), ...trail };
-            const source = current.surfaces[index]!;
+                ? { id: "files", kind: "files", ...inheritedWorkspace, ...trail }
+                : { ...fileSurface(relativePath, null, 1), ...inheritedWorkspace, ...trail };
             const existing = current.surfaces.some(
               (surface, i) => i !== index && surface.id === target.id,
             );
@@ -1495,6 +1608,46 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 : { ...visibility, popoverOpen: !visibility.popoverOpen },
           ),
         })),
+      absorbThreadIntoHost: (guest, host, guestWorkspace) =>
+        set((state) => {
+          const guestKey = scopedThreadKey(guest);
+          const hostKey = scopedThreadKey(host);
+          if (guestKey === hostKey) return state;
+          const guestState = state.byThreadKey[guestKey];
+          if (!guestState || (guestState.surfaces.length === 0 && !guestState.isOpen)) {
+            return state;
+          }
+          const hostState = state.byThreadKey[hostKey] ?? EMPTY_THREAD_STATE;
+          const existingIds = new Set(hostState.surfaces.map((surface) => surface.id));
+          const stampedGuestSurfaces = guestState.surfaces
+            .filter((surface) => !existingIds.has(surface.id))
+            .map((surface) => {
+              if (
+                (surface.kind === "file" || surface.kind === "files") &&
+                !surface.workspaceRoot &&
+                guestWorkspace?.workspaceRoot
+              ) {
+                return { ...surface, ...workspaceFields(guestWorkspace) };
+              }
+              return surface;
+            });
+          const mergedSurfaces = [...hostState.surfaces, ...stampedGuestSurfaces];
+          const nextActiveSurfaceId =
+            guestState.activeSurfaceId ??
+            hostState.activeSurfaceId ??
+            mergedSurfaces.at(-1)?.id ??
+            null;
+          const nextByThreadKey = { ...state.byThreadKey };
+          delete nextByThreadKey[guestKey];
+          nextByThreadKey[hostKey] = {
+            ...hostState,
+            isOpen: hostState.isOpen || guestState.isOpen,
+            surfaces: mergedSurfaces,
+            activeSurfaceId: nextActiveSurfaceId,
+            ...(hostState.maximized || guestState.maximized ? { maximized: true as const } : {}),
+          };
+          return { byThreadKey: nextByThreadKey };
+        }),
       removeThread: (ref) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

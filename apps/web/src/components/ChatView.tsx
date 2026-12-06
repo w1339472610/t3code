@@ -199,12 +199,19 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
+  globalRightPanelRef,
+  hostRightPanel,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
+import {
+  type ActiveThreadPanelBridge,
+  GlobalRightPanelHostContext,
+  useGlobalRightPanelBridge,
+} from "../globalRightPanelBridge";
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import {
@@ -1254,21 +1261,28 @@ export default function ChatView(props: ChatViewProps) {
   if (anchorRunSettled) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
+  const hasGlobalRightPanelHost = use(GlobalRightPanelHostContext);
+  const usesGlobalRightPanel = hasGlobalRightPanelHost && !embedded;
+  const rightPanelRef =
+    usesGlobalRightPanel && activeThreadRef
+      ? globalRightPanelRef(activeThreadRef.environmentId)
+      : activeThreadRef;
+
   const activeRightPanelKind = useRightPanelStore((state) =>
-    selectActiveRightPanel(state.byThreadKey, activeThreadRef),
+    selectActiveRightPanel(state.byThreadKey, rightPanelRef),
   );
   const diffOpen = activeRightPanelKind === "diff";
   const rightPanelState = useRightPanelStore((state) =>
-    selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
+    selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = useRightPanelStore((state) =>
-    selectActiveRightPanelSurface(state.byThreadKey, activeThreadRef),
+    selectActiveRightPanelSurface(state.byThreadKey, rightPanelRef),
   );
-  const activePreviewState = useThreadPreviewState(activeThreadRef);
+  const activePreviewState = useThreadPreviewState(rightPanelRef);
   const activePreviewServerEpoch = activePreviewState.serverEpoch;
-  const resolvePreviewRuntimeTabId = activeThreadRef
-    ? (tabId: string) => previewRuntimeTabId(activeThreadRef, activePreviewServerEpoch, tabId)
+  const resolvePreviewRuntimeTabId = rightPanelRef
+    ? (tabId: string) => previewRuntimeTabId(rightPanelRef, activePreviewServerEpoch, tabId)
     : undefined;
   const activePreviewMiniPlayer = usePreviewMiniPlayerStore((state) =>
     selectThreadPreviewMiniPlayer(state.byThreadKey, activeThreadRef),
@@ -2027,6 +2041,26 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes this thread's right-panel actions into the global right panel host with its workspace root
+  useLayoutEffect(() => {
+    if (!usesGlobalRightPanel || !activeThreadRef || !rightPanelRef) return;
+    const workspace = activeWorkspaceRoot
+      ? {
+          workspaceRoot: activeWorkspaceRoot,
+          ...(activeProject?.title ? { projectName: activeProject.title } : {}),
+          ...(activeProject?.id ? { projectId: activeProject.id } : {}),
+        }
+      : undefined;
+    useRightPanelStore.getState().absorbThreadIntoHost(activeThreadRef, rightPanelRef, workspace);
+    return hostRightPanel(activeThreadRef, rightPanelRef, workspace);
+  }, [
+    usesGlobalRightPanel,
+    activeThreadRef,
+    rightPanelRef,
+    activeWorkspaceRoot,
+    activeProject?.title,
+    activeProject?.id,
+  ]);
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;
@@ -2349,7 +2383,7 @@ export default function ChatView(props: ChatViewProps) {
     closeSurfacesToRight: closeRightPanelSurfacesToRightStable,
     closeAllSurfaces: closeAllRightPanelSurfacesStable,
   } = useRightPanelSurfaceClose({
-    threadRef: activeThreadRef,
+    threadRef: rightPanelRef,
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
@@ -2712,7 +2746,7 @@ export default function ChatView(props: ChatViewProps) {
     toggleThreadPanelStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
-    activeThreadRef,
+    activeThreadRef: rightPanelRef,
     activeProject,
     activeRightPanelSurface,
     activePreviewState,
@@ -3096,7 +3130,10 @@ export default function ChatView(props: ChatViewProps) {
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
-    if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
+    const activeTabsHandle = usesGlobalRightPanel
+      ? useGlobalRightPanelBridge.getState().tabsHandle
+      : rightPanelTabsRef.current;
+    if (activeTabsHandle?.closeSelectedTabs()) return;
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
@@ -3764,6 +3801,64 @@ export default function ChatView(props: ChatViewProps) {
       {panelToggleControls}
     </WorkspaceTitlebarControls>
   );
+  const activeThreadPanelBridge: ActiveThreadPanelBridge | null =
+    usesGlobalRightPanel && activeThreadRef
+      ? {
+          threadRef: activeThreadRef,
+          environmentId: activeThread.environmentId,
+          projectId: activeProject?.id ?? null,
+          projectName: activeProject?.title ?? null,
+          workspaceRoot: activeWorkspaceRoot,
+          composerDraftTarget,
+          previewScripts: activeProject ? activeProjectScripts : undefined,
+          workspaceMutationId,
+          workspaceRevision: workspaceRevision.revision,
+          availableEditors,
+          pendingFileSurfaceIds,
+          getShortcutContext: getShortcutContextStable,
+          onSendAnnotation: sendPreviewAnnotationStable,
+          onOpenFile: openFileSurfaceStable,
+          onAttachFile: canAttachPreviewFile ? onAttachPreviewFile : undefined,
+          onFilePendingChange: handleFilePendingChangeStable,
+          terminalLaunchContext: activeTerminalLaunchContext ?? null,
+          onAddTerminalContext: addTerminalContextToDraftStable,
+          pullRequest: {
+            capabilityKnown: pullRequestsCapabilityKnown,
+            supported: supportsPullRequests,
+            projectId: activeThread.projectId,
+            pullRequests: visiblePullRequests,
+            linkedPullRequest: linkedThreadPullRequest,
+            branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+            onBack:
+              pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
+                ? addPullRequestsSurfaceStable
+                : undefined,
+          },
+          issuesSupported: serverConfig?.environment.capabilities.issues === true,
+          sideChatParentPanel,
+          diffAvailable,
+          onDiffPanelOpen: () => onDiffPanelOpen?.(),
+          pullRequestAvailable: pullRequestSurfaceAvailable,
+          pullRequestsAvailable: linkedItemsSurfaceAvailable,
+          onAddPullRequest: addPullRequestSurfaceStable,
+          onAddPullRequests: addPullRequestsSurfaceStable,
+          sideChatOffered: sideChatsOffered,
+          sideChatAvailable: sideChat.available,
+          sideChatDisabledReason,
+          onAddSideChat: sideChatsOffered ? openSideChatStable : undefined,
+          layoutControls: rightPanelOpen ? (
+            <div className="mr-px flex items-center gap-1">
+              <RightPanelMaximizeControl
+                maximized={rightPanelMaximized}
+                onToggle={toggleRightPanelMaximizedStable}
+                shortcutLabel={rightPanelMaximizeShortcutLabel}
+              />
+              {panelToggleControls}
+            </div>
+          ) : null,
+          onOpenInMainView: openSurfaceInMainView,
+        }
+      : null;
   const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
@@ -3795,16 +3890,18 @@ export default function ChatView(props: ChatViewProps) {
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-          rightPanelMaximized ? "w-0 flex-none" : "flex-1",
+          !usesGlobalRightPanel && rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
-        data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
+        data-chat-column-maximized-away={
+          !usesGlobalRightPanel && rightPanelMaximized ? "true" : "false"
+        }
         data-chat-column
         style={
           {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
-        inert={rightPanelMaximized}
+        inert={!usesGlobalRightPanel && rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
         {embedded ? null : (
@@ -4495,7 +4592,10 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {activeThreadPanelBridge ? (
+        <GlobalRightPanelBridgeSync bridge={activeThreadPanelBridge} />
+      ) : null}
+      {!usesGlobalRightPanel && rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}
@@ -4602,5 +4702,23 @@ function preventMiddleClickPasteOutsideEditable(event: ReactMouseEvent) {
 
 function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {
   usePreviewSession(props.threadRef);
+  return null;
+}
+
+function GlobalRightPanelBridgeSync({ bridge }: { readonly bridge: ActiveThreadPanelBridge }) {
+  const { environmentId, threadId } = bridge.threadRef;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the active session bridge when leaving this thread or unmounting
+  useLayoutEffect(() => {
+    const ref = scopeThreadRef(environmentId, threadId);
+    return () => {
+      useGlobalRightPanelBridge.getState().clearActiveThread(ref);
+    };
+  }, [environmentId, threadId]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs the active session's panel context to GlobalRightPanelHost
+  useLayoutEffect(() => {
+    useGlobalRightPanelBridge.getState().setActiveThread(bridge);
+  }, [bridge]);
+
   return null;
 }

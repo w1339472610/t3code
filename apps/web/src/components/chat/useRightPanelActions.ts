@@ -20,6 +20,7 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  type FileSurfaceWorkspace,
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
@@ -151,9 +152,17 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDiffSurface();
   };
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
+  const activeFileWorkspaceRoot = gitCwd ?? activeProjectCwd;
+  const activeFileWorkspace: FileSurfaceWorkspace | undefined = activeFileWorkspaceRoot
+    ? {
+        workspaceRoot: activeFileWorkspaceRoot,
+        ...(activeProject?.title ? { projectName: activeProject.title } : {}),
+        ...(activeProject?.id ? { projectId: activeProject.id } : {}),
+      }
+    : undefined;
   const addFilesSurface = () => {
     if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().open(activeThreadRef, "files");
+    useRightPanelStore.getState().open(activeThreadRef, "files", activeFileWorkspace);
   };
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
   const addPullRequestsSurface = () => {
@@ -170,9 +179,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
-  const openFileSurface = (relativePath: string) => {
-    if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
+  const openFileSurface = (relativePath: string, workspace?: FileSurfaceWorkspace) => {
+    if (!activeThreadRef) return;
+    const resolvedWorkspace = workspace ?? activeFileWorkspace;
+    if (!activeProject && !resolvedWorkspace) return;
+    useRightPanelStore
+      .getState()
+      .openFile(activeThreadRef, relativePath, undefined, resolvedWorkspace);
   };
   const openFileSurfaceStable = useStableCallback(openFileSurface);
   const closePreviewPanel = () => {

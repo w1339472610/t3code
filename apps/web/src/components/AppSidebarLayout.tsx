@@ -29,7 +29,13 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import {
+  globalRightPanelRef,
+  isRightPanelOpen,
+  selectActiveRightPanel,
+  useRightPanelStore,
+} from "../rightPanelStore";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -136,16 +142,26 @@ function isKeybindingCaptureTarget(event: KeyboardEvent) {
 
 function readRoutePanelsOpen(router: AnyRouter) {
   const routeThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-  if (!routeThreadRef) return { terminalOpen: false, previewOpen: false, rightPanelOpen: false };
+  const envId =
+    routeThreadRef?.environmentId ?? appAtomRegistry.get(primaryEnvironmentIdAtom) ?? null;
+  const panelRef = envId !== null ? globalRightPanelRef(envId) : routeThreadRef;
   return {
-    terminalOpen: selectThreadTerminalUiState(
-      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
-      routeThreadRef,
-    ).terminalOpen,
+    terminalOpen: routeThreadRef
+      ? selectThreadTerminalUiState(
+          useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+          routeThreadRef,
+        ).terminalOpen
+      : false,
     previewOpen:
-      selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
-      "preview",
-    rightPanelOpen: isRightPanelOpen(routeThreadRef),
+      (panelRef !== null &&
+        selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, panelRef) ===
+          "preview") ||
+      (routeThreadRef !== null &&
+        selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
+          "preview"),
+    rightPanelOpen:
+      (panelRef !== null && isRightPanelOpen(panelRef)) ||
+      (routeThreadRef !== null && isRightPanelOpen(routeThreadRef)),
   };
 }
 
