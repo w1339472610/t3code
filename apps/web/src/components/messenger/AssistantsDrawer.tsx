@@ -5,7 +5,14 @@ import type {
   RuntimeMode,
   ServerProvider,
 } from "@t3tools/contracts";
-import { ArrowLeftIcon, ExternalLinkIcon, PlusIcon, SaveIcon, TrashIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  SaveIcon,
+  TrashIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { AssistantFace } from "./Faces";
@@ -105,6 +112,23 @@ function AssistantEditor(props: {
 
   return (
     <div className="mx-tasks-body" style={{ gap: 12, display: "flex", flexDirection: "column" }}>
+      {base !== null && (
+        <div className="mx-agent-hero">
+          <AssistantFace
+            assistant={{
+              id: base.id,
+              name: draft.name || base.name,
+              tagline: draft.tagline,
+              canDispatch: draft.canDispatch,
+              ink: "",
+              shape: "squircle",
+            }}
+            size={56}
+          />
+          <div className="mx-agent-hero-name">{draft.name || base.name}</div>
+          {draft.tagline && <div className="mx-agent-hero-sub">{draft.tagline}</div>}
+        </div>
+      )}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <label className="text-xs text-muted-foreground">名字</label>
         <input
@@ -366,53 +390,81 @@ export function AssistantsDrawer(props: {
   readonly space: MxSpace;
   readonly botSpace: BotSpaceConnection;
   readonly providers: ReadonlyArray<ServerProvider>;
+  readonly activeAssistantId?: string | undefined;
+  /** The address asks for the blank assistant form, whichever view the drawer was on. */
+  readonly createAssistant?: boolean | undefined;
+  /** Leaves that form, which drops the request from the address. */
+  readonly onLeaveCreate: () => void;
   readonly onClose: () => void;
 }) {
   const snapshot = props.botSpace.snapshot;
-  const [editing, setEditing] = useState<string | "new" | null>(null);
+  const [editing, setEditing] = useState<string | "new" | null>(props.activeAssistantId ?? null);
+  const shown = props.createAssistant === true ? "new" : editing;
   const assistants = snapshot?.assistants ?? [];
   const selected =
-    editing === null || editing === "new"
+    shown === null || shown === "new"
       ? null
-      : (assistants.find((assistant) => assistant.id === editing) ?? null);
+      : (assistants.find((assistant) => assistant.id === shown) ?? null);
+  const leaveEditor = () => {
+    setEditing(null);
+    if (props.createAssistant === true) props.onLeaveCreate();
+  };
 
   return (
     <aside className="mx-drawer" data-kind="tasks" aria-label="助手设置">
       <div className="mx-drawer-head">
-        {editing !== null && (
+        {shown !== null && (
           <button
             type="button"
             className="mx-icon-btn"
-            aria-label="返回列表"
-            onClick={() => setEditing(null)}
+            aria-label="全部助手"
+            data-tip="全部助手"
+            onClick={leaveEditor}
           >
             <ArrowLeftIcon />
           </button>
         )}
-        <span>
-          {editing === "new" ? "新建助手" : selected !== null ? selected.name : "助手设置"}
+        <span
+          style={{
+            flex: 1,
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {shown === "new" ? "新建助手" : selected !== null ? selected.name : "助手设置"}
         </span>
-        {editing === null && snapshot !== null && (
+        {shown === null && snapshot !== null && (
           <button type="button" className="mx-head-btn" onClick={() => setEditing("new")}>
             <PlusIcon style={{ width: 13, height: 13 }} />
             新建
           </button>
         )}
+        <button
+          type="button"
+          className="mx-icon-btn"
+          aria-label="关闭面板"
+          data-tip="关闭面板"
+          onClick={props.onClose}
+        >
+          <XIcon />
+        </button>
       </div>
       {snapshot === null ? (
         <div className="mx-tasks-body">
           <div className="mx-section">演示模式下不能修改助手</div>
         </div>
-      ) : editing !== null ? (
+      ) : shown !== null ? (
         <AssistantEditor
-          key={editing}
+          key={shown}
           botSpace={props.botSpace}
           assistant={selected}
           assistants={assistants}
           providers={props.providers}
           channels={snapshot.channels}
           bindings={snapshot.bindings}
-          onBack={() => setEditing(null)}
+          onBack={leaveEditor}
         />
       ) : (
         <div className="mx-tasks-body">

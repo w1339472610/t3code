@@ -7,12 +7,32 @@ import { observeResize } from "~/lib/observeResize";
  * the reader is there, and stops following once they scroll up. Key the list by what it shows,
  * so a new conversation opens at its end.
  */
-export function useAutoScroll(): (element: HTMLDivElement | null) => void {
+export function useAutoScroll(): {
+  readonly attach: (element: HTMLDivElement | null) => void;
+  readonly isAway: boolean;
+  readonly scrollToBottom: () => void;
+} {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [isAway, setIsAway] = useState(false);
   const pin = useRef<() => void>(() => {});
   // Whether the list is held at its end, and where it was last left.
   const atEnd = useRef(true);
   const leftAt = useRef(0);
+
+  const attach = (node: HTMLDivElement | null) => {
+    setElement(node);
+    if (node !== null) {
+      setIsAway(false);
+    }
+  };
+
+  const scrollToBottom = () => {
+    if (element === null) return;
+    atEnd.current = true;
+    setIsAway(false);
+    leftAt.current = element.scrollTop;
+    element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wires the scroll listener and size observers of the list (a DOM node) once it mounts
   useEffect(() => {
@@ -27,14 +47,22 @@ export function useAutoScroll(): (element: HTMLDivElement | null) => void {
     const onScroll = () => {
       // Only a move up counts as leaving the bottom: content growing under a pinned list
       // also scrolls it, and that must not unpin it.
-      if (element.scrollHeight - element.scrollTop - element.clientHeight < 80)
+      const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      if (distance < 80) {
         atEnd.current = true;
-      else if (element.scrollTop < leftAt.current - 2) atEnd.current = false;
-      if (!atEnd.current) leftAt.current = element.scrollTop;
+        setIsAway(false);
+      } else if (element.scrollTop < leftAt.current - 2) {
+        atEnd.current = false;
+        if (distance >= 120) setIsAway(true);
+      }
+      leftAt.current = element.scrollTop;
     };
     pin.current = () => {
       if (atEnd.current) {
         toEnd(element);
+      } else {
+        const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+        setIsAway(distance >= 120);
       }
     };
     // The inner wrapper grows with every message and with whatever one of them expands.
@@ -48,7 +76,7 @@ export function useAutoScroll(): (element: HTMLDivElement | null) => void {
     };
   }, [element]);
 
-  return setElement;
+  return { attach, isAway, scrollToBottom };
 }
 
 /** `now`, as the page loaded, advanced once a second while something is in flight. */

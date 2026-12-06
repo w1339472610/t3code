@@ -41,6 +41,14 @@ export interface MxRoom {
 
 export type MxTaskStatus = "queued" | "running" | "waiting" | "done" | "failed";
 
+export const TASK_WORDS: Record<MxTaskStatus, string> = {
+  queued: "排队中",
+  running: "进行中",
+  waiting: "等你回答",
+  done: "已完成",
+  failed: "没做完",
+};
+
 export interface MxTask {
   id: string;
   title: string;
@@ -62,6 +70,12 @@ export interface MxTask {
   recordSeq?: number;
   /** The underlying T3 thread id for opening the native thread view. */
   threadId?: string | null;
+}
+
+/** A T3 Code session someone can `@` in a message, for an assistant to read it. */
+export interface MxSession {
+  threadId: string;
+  title: string;
 }
 
 export interface MxReaction {
@@ -128,10 +142,18 @@ export interface MxMessage {
   via?: string;
 }
 
+export interface MxBinding {
+  roomId: string;
+  assistantId: string;
+  threadId: string;
+}
+
 export interface MxSpace {
   assistants: MxAssistant[];
   rooms: MxRoom[];
   messages: MxMessage[];
+  /** Assistant durable channel threads, so messages can open their backing T3 session. */
+  bindings?: MxBinding[];
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
   now: number;
 }
@@ -146,8 +168,13 @@ export interface MxActions {
   toggleReaction(roomId: string, seq: number, word: string): void;
   answer(roomId: string, seq: number, label: string): void;
   archiveTask(taskId: string, archived: boolean): void;
+  renameTask?: (taskId: string, title: string) => void;
   send(roomId: string, text: string, thread?: number, pictures?: MxPicture[]): void;
   openSession(taskId: string): void;
+  openThreadSession?: (threadId: string, title: string, subtitle?: string) => void;
+  sendToSession?: (threadId: string, title: string, text: string) => void;
+  recallMessage?: (roomId: string, seq: number) => void;
+  deleteMessage?: (roomId: string, seq: number) => void;
   createChannel?: (name: string) => void;
   stopTurn?: (roomId: string, seq: number) => void;
   retryTurn?: (roomId: string, seq: number) => void;

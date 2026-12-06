@@ -4,6 +4,7 @@ import { botLook } from "./Faces";
 import {
   ME,
   type MxAssistant,
+  type MxBinding,
   type MxMessage,
   type MxMessageKind,
   type MxRoom,
@@ -178,10 +179,17 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     };
   });
 
+  const bindings: MxBinding[] = snapshot.bindings.map((binding) => ({
+    roomId: binding.channelId,
+    assistantId: binding.assistantId,
+    threadId: binding.threadId,
+  }));
+
   return {
     assistants,
     rooms,
     messages,
+    bindings,
     now,
   };
 }

@@ -1,4 +1,19 @@
-import { type MxMessage, type MxSpace, type MxTask, type MxTaskStatus } from "./messengerModel";
+import {
+  type MxMessage,
+  type MxSession,
+  type MxSpace,
+  type MxTask,
+  type MxTaskStatus,
+} from "./messengerModel";
+
+/** Made-up T3 sessions, newest first, so the `@` picker has a 会话 tab in the demo. */
+export const MOCK_SESSIONS: ReadonlyArray<MxSession> = [
+  { threadId: "mock-session-1", title: "浏览器接管蒙版挡住人手" },
+  { threadId: "mock-session-2", title: "对话框能否改为置底" },
+  { threadId: "mock-session-3", title: "参考 B 方案设计其他签名样式" },
+  { threadId: "mock-session-4", title: "按交接文档 v2 重构 T3 bot 界面" },
+  { threadId: "mock-session-5", title: "迁移 Mira 工作空间到外置硬盘" },
+];
 
 /**
  * The made-up space: a coordinator that hands work out, three assistants with a craft each, a

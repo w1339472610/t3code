@@ -1,57 +1,117 @@
-import { PanelLeftCloseIcon, PlusIcon, SearchIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  ArrowLeftIcon,
+  BellOffIcon,
+  BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  EyeIcon,
+  EyeOffIcon,
+  HashIcon,
+  MessageCircleIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { createPortal } from "react-dom";
 
 import { AssistantFace, RoomFace } from "./Faces";
-import { useFlash } from "./messengerContext";
 import {
+  assistantOf,
   listTime,
   oneLine,
   roomMessages,
   roomPreview,
   spaceTasks,
   threadReplies,
-  type MxActions,
+  type MxAssistant,
   type MxRoom,
   type MxSpace,
+  type MxTask,
 } from "./messengerModel";
+import {
+  computeSnoozePresets,
+  solveRoom,
+  snoozeTask,
+  toggleMarkUnreadRoom,
+  toggleMuteRoom,
+  togglePinRoom,
+  toggleVisibleTab,
+  unsnoozeTask,
+  unsolveRoom,
+  useMessengerUiState,
+  type BotSidebarTabKey,
+} from "./messengerUiStore";
 
-type Kind = "全部" | "私信" | "频道" | "话题";
-const KINDS: Kind[] = ["全部", "私信", "频道", "话题"];
+type ScopeTab = "all" | BotSidebarTabKey;
+
+interface ContextMenuState {
+  readonly x: number;
+  readonly y: number;
+  readonly room: MxRoom;
+}
+
+interface SnoozeMenuState {
+  readonly x: number;
+  readonly y: number;
+  readonly taskId: string;
+}
+
+const CUSTOMIZABLE_TABS: ReadonlyArray<{ readonly key: BotSidebarTabKey; readonly label: string }> =
+  [
+    { key: "attention", label: "待关注" },
+    { key: "dm", label: "助手" },
+    { key: "channel", label: "频道" },
+    { key: "topic", label: "话题" },
+  ];
 
 export function MessengerList(props: {
   readonly space: MxSpace;
   readonly now: number;
   readonly roomId: string | undefined;
-  readonly actions: MxActions;
-  readonly folded: boolean;
-  readonly onFold: (folded: boolean) => void;
+  readonly onOpenRoom: (roomId: string) => void;
+  readonly onOpenThread: (roomId: string, seq: number) => void;
+  readonly onOpenSettings: (roomId: string) => void;
+  readonly onCreateChannel: (name: string) => void;
+  readonly onCreateAssistant: () => void;
+  readonly onArchiveTask: (taskId: string, archived: boolean) => void;
+  readonly onDeleteRoom: (room: MxRoom) => void;
 }) {
-  const { space, now, actions } = props;
-  const flash = useFlash();
-  const [kind, setKind] = useState<Kind>("全部");
+  const { space, now } = props;
+  const ui = useMessengerUiState();
+  const [scope, setScope] = useState<ScopeTab>("all");
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [channelName, setChannelName] = useState("");
-  const search = useRef<HTMLInputElement>(null);
+  const [tabFilterOpen, setTabFilterOpen] = useState(false);
+  const [newMenu, setNewMenu] = useState<"root" | "chat" | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [snoozeMenu, setSnoozeMenu] = useState<SnoozeMenuState | null>(null);
 
-  const submitChannel = () => {
-    const trimmed = channelName.trim();
-    if (trimmed === "") {
-      setCreating(false);
-      return;
-    }
-    if (actions.createChannel !== undefined) {
-      actions.createChannel(trimmed);
-    } else {
-      flash("演示模式暂不支持新建频道");
-    }
-    setChannelName("");
-    setCreating(false);
-  };
+  const [runningOpen, setRunningOpen] = useState(true);
+  const [snoozedOpen, setSnoozedOpen] = useState(false);
+  const [settledOpen, setSettledOpen] = useState(false);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that focuses the search on ⌘K
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for Cmd+K search focus and Escape dismissal
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setContextMenu(null);
+        setSnoozeMenu(null);
+        setTabFilterOpen(false);
+        setNewMenu((current) => (current === "chat" ? "root" : null));
+        return;
+      }
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || event.isComposing)
         return;
       const editable =
@@ -59,211 +119,1010 @@ export function MessengerList(props: {
         event.target.closest("input, textarea, [contenteditable]");
       if (editable) return;
       event.preventDefault();
-      search.current?.focus();
+      searchRef.current?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const working = (roomId: string) =>
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes floating popovers on outside click
+  useEffect(() => {
+    if (!contextMenu && !snoozeMenu && !tabFilterOpen && newMenu === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (target.closest("[data-mx-popover]")) return;
+      setContextMenu(null);
+      setSnoozeMenu(null);
+      setTabFilterOpen(false);
+      setNewMenu(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [contextMenu, snoozeMenu, tabFilterOpen, newMenu]);
+
+  const effectiveScope: ScopeTab = scope !== "all" && !ui.visibleTabs[scope] ? "all" : scope;
+
+  const submitChannel = () => {
+    const trimmed = channelName.trim();
+    if (trimmed === "") {
+      setCreating(false);
+      return;
+    }
+    props.onCreateChannel(trimmed);
+    setChannelName("");
+    setCreating(false);
+  };
+
+  const createChannel = () => {
+    setNewMenu(null);
+    setCreating(true);
+  };
+
+  const createAssistant = () => {
+    setNewMenu(null);
+    props.onCreateAssistant();
+  };
+
+  const workingInRoom = (roomId: string) =>
     space.messages.some(
-      (message) => message.roomId === roomId && message.state === "working" && message.by !== "me",
+      (message) =>
+        message.roomId === roomId &&
+        ((message.state === "working" && message.by !== "me") ||
+          (message.task !== undefined &&
+            message.task.archived !== true &&
+            (message.task.status === "running" || message.task.status === "queued"))),
+    );
+  const waitingInRoom = (roomId: string) =>
+    space.messages.some(
+      (message) =>
+        message.roomId === roomId &&
+        (message.waiting === true ||
+          (message.task !== undefined &&
+            message.task.archived !== true &&
+            message.task.status === "waiting") ||
+          (message.wrapAsk !== undefined && message.task?.archived !== true)),
     );
   const needle = query.trim().toLowerCase();
   const matches = (haystack: string) => needle === "" || haystack.toLowerCase().includes(needle);
   const latest = (room: MxRoom) => roomMessages(space, room.id).at(-1)?.at ?? room.lastAt;
 
-  const dms = space.rooms
-    .filter((room) => room.kind === "dm")
-    .sort((left, right) => latest(right) - latest(left))
-    .filter(() => kind === "全部" || kind === "私信")
-    .filter((room) => matches(room.title) || matches(roomPreview(space, room)));
-  const channels = space.rooms
-    .filter((room) => room.kind === "channel")
-    .sort((left, right) => latest(right) - latest(left))
-    .filter(() => kind === "全部" || kind === "频道")
-    .filter((room) => matches(room.title) || matches(roomPreview(space, room)));
-  const topics = spaceTasks(space)
-    .filter(({ task }) => !(task.archived === true))
+  const pinnedRooms = ui.pinnedRoomIds
+    .map((id) => space.rooms.find((room) => room.id === id))
+    .filter((room): room is MxRoom => room !== undefined);
+
+  const sortedRooms = [...space.rooms].toSorted((left, right) => latest(right) - latest(left));
+
+  const allActiveRooms = sortedRooms.filter((room) => {
+    const isSolved = ui.solvedRoomIds.includes(room.id);
+    if (needle === "") {
+      return !isSolved;
+    }
+    return matches(room.title) || matches(roomPreview(space, room));
+  });
+
+  const talkedTo = new Set(
+    space.rooms.filter((room) => room.kind === "dm").map((room) => room.assistantId),
+  );
+  const freshAssistants = space.assistants.filter((assistant) => !talkedTo.has(assistant.id));
+
+  const dmRooms = sortedRooms.filter(
+    (room) => room.kind === "dm" && (matches(room.title) || matches(roomPreview(space, room))),
+  );
+  const dmFresh = freshAssistants.filter(
+    (assistant) => matches(assistant.name) || matches(assistant.tagline),
+  );
+
+  const channelRooms = sortedRooms.filter(
+    (room) => room.kind === "channel" && (matches(room.title) || matches(roomPreview(space, room))),
+  );
+
+  const rawTasks = spaceTasks(space);
+  const allTasksMap = new Map<string, (typeof rawTasks)[number]>();
+  for (const entry of rawTasks) {
+    const existing = allTasksMap.get(entry.task.id);
+    if (!existing || entry.recordSeq > existing.recordSeq) {
+      allTasksMap.set(entry.task.id, entry);
+    }
+  }
+  const allTasks = [...allTasksMap.values()];
+  const topics = allTasks
+    .filter(({ task }) => task.archived !== true)
     .filter(
       ({ task, recordSeq }) =>
         threadReplies(space, recordSeq, task.roomId).length > 0 || task.status === "running",
     )
-    .filter(() => kind === "话题")
     .filter(({ task }) => matches(task.title));
-  const talkedTo = new Set(
-    space.rooms.filter((room) => room.kind === "dm").map((room) => room.assistantId),
-  );
-  const fresh = space.assistants.filter((assistant) => !talkedTo.has(assistant.id));
 
-  return (
-    <aside className="mx-side" data-folded={props.folded || undefined} aria-label="消息列表">
-      <div className="mx-col-head">
-        <span className="mx-col-title">消息</span>
-        <div className="mx-col-acts">
-          <button
-            type="button"
-            className="mx-icon-btn"
-            aria-label="新建频道"
-            data-tip="新建频道"
-            data-tip-pos="below"
-            onClick={() => setCreating((value) => !value)}
-          >
-            <PlusIcon />
-          </button>
-          <button
-            type="button"
-            className="mx-icon-btn"
-            aria-label="收起列表"
-            data-tip="收起列表"
-            data-tip-pos="below"
-            onClick={() => props.onFold(true)}
-          >
-            <PanelLeftCloseIcon />
-          </button>
-        </div>
-      </div>
-      <div className="mx-online">本机</div>
-      {creating && (
-        <div className="mx-search" style={{ marginBottom: 6 }}>
-          <input
-            autoFocus
-            value={channelName}
-            placeholder="输入新频道名，回车创建"
-            onChange={(event) => setChannelName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                submitChannel();
-              } else if (event.key === "Escape") {
-                setCreating(false);
-                setChannelName("");
-              }
-            }}
-          />
-        </div>
-      )}
-      <label className="mx-search">
-        <SearchIcon />
-        <input
-          ref={search}
-          value={query}
-          placeholder="搜索消息"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <kbd>⌘K</kbd>
-      </label>
-      <div className="mx-kinds" role="tablist">
-        {KINDS.map((name) => (
-          <button
-            type="button"
-            key={name}
-            className="mx-kind"
-            role="tab"
-            aria-selected={kind === name}
-            data-on={kind === name || undefined}
-            onClick={() => setKind(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      <div className="mx-list">
-        {dms.map((room) => (
-          <button
-            type="button"
-            key={room.id}
-            className="mx-row"
-            data-on={room.id === props.roomId || undefined}
-            data-unread={room.unread > 0 || undefined}
-            onClick={() => actions.openRoom(room.id)}
-          >
-            <AssistantFace
-              assistant={space.assistants.find((assistant) => assistant.id === room.assistantId)}
-              size={32}
-              working={working(room.id)}
-              animate
-            />
-            <span className="mx-row-main">
-              <span className="mx-row-top">
-                <span className="mx-row-title">{room.title}</span>
-                <span className="mx-row-time">{listTime(latest(room), now)}</span>
-              </span>
-              <span className="mx-row-line">{roomPreview(space, room)}</span>
+  // Attention tab 3-tier partition
+  const isSnoozedActive = (task: MxTask) => {
+    const entry = ui.snoozedTasks[task.id];
+    return entry !== undefined && entry.until > now;
+  };
+
+  const attentionItems = allTasks.filter(({ task }) => {
+    if (task.archived === true) return false;
+    if (isSnoozedActive(task)) return false;
+    if (task.status === "running" || task.status === "queued") return false;
+    return matches(task.title) || matches(task.brief);
+  });
+
+  const runningItems = allTasks.filter(
+    ({ task }) => task.archived !== true && (task.status === "running" || task.status === "queued"),
+  );
+
+  const snoozedItems = allTasks.filter(
+    ({ task }) => task.archived !== true && isSnoozedActive(task),
+  );
+
+  const settledItems = allTasks.filter(({ task }) => task.archived === true);
+
+  const attentionCount = allTasks.filter(
+    ({ task }) =>
+      task.archived !== true &&
+      !isSnoozedActive(task) &&
+      task.status !== "running" &&
+      task.status !== "queued",
+  ).length;
+
+  const openRoomContextMenu = (event: ReactMouseEvent, room: MxRoom) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const x = Math.min(event.clientX, window.innerWidth - 196);
+    const y = Math.min(event.clientY, window.innerHeight - 250);
+    setSnoozeMenu(null);
+    setContextMenu({ x, y, room });
+  };
+
+  const openSnoozeMenu = (event: ReactMouseEvent, taskId: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = Math.min(rect.right - 160, window.innerWidth - 176);
+    const y = Math.min(rect.bottom + 6, window.innerHeight - 190);
+    setContextMenu(null);
+    setSnoozeMenu({ x: Math.max(8, x), y, taskId });
+  };
+
+  const renderRoomRow = (room: MxRoom, options: { readonly allowSolve: boolean }) => {
+    const isSelected = room.id === props.roomId;
+    const isSolved = ui.solvedRoomIds.includes(room.id);
+    const isMuted = ui.mutedRoomIds.includes(room.id);
+    const isMarkedUnread = ui.markedUnreadRoomIds.includes(room.id);
+    const unreadCount = room.unread > 0 ? room.unread : isMarkedUnread ? 1 : 0;
+    const assistant = room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
+
+    const isWorking = workingInRoom(room.id);
+    const isWaiting = !isWorking && waitingInRoom(room.id);
+
+    return (
+      <div
+        key={room.id}
+        className="mx-v2-row group"
+        data-on={isSelected || undefined}
+        data-unread={unreadCount > 0 || undefined}
+        data-muted={isMuted || undefined}
+        onClick={() => props.onOpenRoom(room.id)}
+        onContextMenu={(event) => openRoomContextMenu(event, room)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            props.onOpenRoom(room.id);
+          }
+        }}
+      >
+        <div className="mx-v2-row-avatar">
+          {room.kind === "dm" ? (
+            <AssistantFace assistant={assistant} size={36} working={isWorking} animate />
+          ) : (
+            <RoomFace size={36} room={room} assistants={space.assistants} />
+          )}
+          {isWorking ? (
+            <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
+              <i />
+              <i />
+              <i />
             </span>
-            {room.unread > 0 && <span className="mx-badge">{room.unread}</span>}
-          </button>
-        ))}
-        {channels.map((room) => (
-          <button
-            type="button"
-            key={room.id}
-            className="mx-row"
-            data-on={room.id === props.roomId || undefined}
-            data-unread={room.unread > 0 || undefined}
-            onClick={() => actions.openRoom(room.id)}
-          >
-            <RoomFace size={32} />
-            <span className="mx-row-main">
-              <span className="mx-row-top">
-                <span className="mx-row-title">{room.title}</span>
-                <span className="mx-row-time">{listTime(latest(room), now)}</span>
-              </span>
-              <span className="mx-row-line">{roomPreview(space, room)}</span>
+          ) : isWaiting ? (
+            <span className="mx-felt-badge mx-felt-waiting" aria-label="等你拍板">
+              !
             </span>
-            {room.unread > 0 && <span className="mx-badge">{room.unread}</span>}
-          </button>
-        ))}
-        {topics.map(({ task, recordSeq }) => {
-          const doer = space.assistants.find((assistant) => assistant.id === task.doerId);
-          const last = threadReplies(space, recordSeq, task.roomId).at(-1);
-          return (
-            <button
-              type="button"
-              key={task.id}
-              className="mx-row"
-              onClick={() => actions.openThread(task.roomId, recordSeq)}
-            >
-              <AssistantFace
-                assistant={doer}
-                size={32}
-                working={task.status === "running"}
-                animate
-              />
-              <span className="mx-row-main">
-                <span className="mx-row-top">
-                  <span className="mx-row-title">{task.title}</span>
-                  <span className="mx-row-time">{listTime(last?.at ?? task.startedAt, now)}</span>
-                </span>
-                <span className="mx-row-line">
-                  {doer?.name}：{oneLine(last?.text ?? (task.status === "running" ? "工作中" : ""))}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-        {fresh.length > 0 && (kind === "全部" || kind === "私信") && needle === "" && (
-          <>
-            <div className="mx-section">还没聊过</div>
-            {fresh.map((assistant) => (
+          ) : unreadCount > 0 ? (
+            <span className="mx-felt-badge mx-felt-unread" data-muted={isMuted || undefined}>
+              {isMuted ? "" : unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          ) : null}
+        </div>
+        <div className="mx-v2-row-main">
+          <div className="mx-v2-row-top">
+            <span className="mx-v2-row-title">
+              {room.title}
+              {isSolved && <span className="mx-v2-solved-tag">已收起</span>}
+              {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
+            </span>
+            <span className="mx-v2-row-time">{listTime(latest(room), now)}</span>
+            {options.allowSolve && !isSolved && (
               <button
                 type="button"
-                key={assistant.id}
-                className="mx-row"
-                onClick={() => actions.openRoom(`dm-${assistant.id}`)}
+                className="mx-v2-solve-btn"
+                data-tip="完成并收起"
+                aria-label="完成并收起"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  solveRoom(room.id, room.title);
+                }}
               >
-                <AssistantFace assistant={assistant} size={32} animate />
-                <span className="mx-row-main">
-                  <span className="mx-row-top">
-                    <span className="mx-row-title">{assistant.name}</span>
-                  </span>
-                  <span className="mx-row-line">{assistant.tagline}</span>
-                </span>
+                <CheckIcon className="size-3.5" />
               </button>
-            ))}
+            )}
+          </div>
+          <div className="mx-v2-row-preview">{roomPreview(space, room)}</div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderFreshAssistantRow = (assistant: MxAssistant) => (
+    <div
+      key={`fresh-${assistant.id}`}
+      className="mx-v2-row"
+      onClick={() => props.onOpenRoom(`dm-${assistant.id}`)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          props.onOpenRoom(`dm-${assistant.id}`);
+        }
+      }}
+    >
+      <div className="mx-v2-row-avatar">
+        <AssistantFace assistant={assistant} size={36} animate />
+      </div>
+      <div className="mx-v2-row-main">
+        <div className="mx-v2-row-top">
+          <span className="mx-v2-row-title">{assistant.name}</span>
+        </div>
+        <div className="mx-v2-row-preview">{assistant.tagline}</div>
+      </div>
+    </div>
+  );
+
+  const hasBottomDock =
+    effectiveScope === "attention" &&
+    (runningItems.length > 0 || snoozedItems.length > 0 || settledItems.length > 0);
+
+  return (
+    <aside className="mx-v2-side" aria-label="Mira Bot 列表">
+      <div className="mx-v2-fixed-top">
+        <div className="mx-v2-search-row">
+          <label className="mx-v2-search-box">
+            <SearchIcon className="size-3.5 shrink-0 opacity-60" />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              placeholder="搜索"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query !== "" ? (
+              <button
+                type="button"
+                className="mx-v2-search-clear"
+                aria-label="清空搜索"
+                onClick={() => {
+                  setQuery("");
+                  searchRef.current?.focus();
+                }}
+              >
+                <XIcon className="size-3" />
+              </button>
+            ) : (
+              <kbd className="mx-v2-kbd">⌘K</kbd>
+            )}
+          </label>
+          <div className="mx-v2-popover-anchor" data-mx-popover="">
+            <button
+              type="button"
+              className="mx-v2-icon-btn"
+              data-tip="新建"
+              aria-label="新建"
+              aria-haspopup="menu"
+              aria-expanded={newMenu !== null || undefined}
+              onClick={() => setNewMenu((current) => (current === null ? "root" : null))}
+            >
+              <PlusIcon className="size-4" />
+            </button>
+            {newMenu === "root" && (
+              <div className="mx-v2-menu-popover" role="menu" aria-label="新建">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mx-v2-menu-item"
+                  onClick={() => setNewMenu("chat")}
+                >
+                  <span className="mx-v2-menu-ico">
+                    <MessageCircleIcon className="size-3.5" />
+                  </span>
+                  <span className="mx-v2-menu-text">发起聊天</span>
+                  <ChevronRightIcon className="mx-v2-menu-more" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mx-v2-menu-item"
+                  onClick={createAssistant}
+                >
+                  <span className="mx-v2-menu-ico">
+                    <BotIcon className="size-3.5" />
+                  </span>
+                  <span className="mx-v2-menu-text">创建助手</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="mx-v2-menu-item"
+                  onClick={createChannel}
+                >
+                  <span className="mx-v2-menu-ico">
+                    <HashIcon className="size-3.5" />
+                  </span>
+                  <span className="mx-v2-menu-text">创建频道</span>
+                </button>
+              </div>
+            )}
+            {newMenu === "chat" && (
+              <div className="mx-v2-menu-popover mx-v2-new-menu" role="menu" aria-label="发起聊天">
+                <div className="mx-v2-new-head">
+                  <button
+                    type="button"
+                    className="mx-v2-icon-btn"
+                    aria-label="返回"
+                    onClick={() => setNewMenu("root")}
+                  >
+                    <ArrowLeftIcon className="size-3.5" />
+                  </button>
+                  <span className="mx-v2-menu-title">发起聊天</span>
+                </div>
+                <div className="mx-v2-new-list">
+                  {space.assistants.map((assistant) => (
+                    <button
+                      key={assistant.id}
+                      type="button"
+                      role="menuitem"
+                      className="mx-v2-new-pick"
+                      onClick={() => {
+                        setNewMenu(null);
+                        props.onOpenRoom(`dm-${assistant.id}`);
+                      }}
+                    >
+                      <AssistantFace assistant={assistant} size={28} />
+                      <span className="mx-v2-new-pick-main">
+                        <span className="mx-v2-new-pick-name">{assistant.name}</span>
+                        <span className="mx-v2-new-pick-tagline">{assistant.tagline}</span>
+                      </span>
+                    </button>
+                  ))}
+                  {space.assistants.length === 0 && (
+                    <>
+                      <div className="mx-v2-menu-title">还没有助手</div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="mx-v2-menu-item"
+                        onClick={createAssistant}
+                      >
+                        <span className="mx-v2-menu-ico">
+                          <BotIcon className="size-3.5" />
+                        </span>
+                        <span className="mx-v2-menu-text">创建助手</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {creating && (
+          <div className="mx-v2-create-row">
+            <input
+              autoFocus
+              value={channelName}
+              placeholder="输入新频道名称，回车创建"
+              onChange={(event) => setChannelName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  submitChannel();
+                } else if (event.key === "Escape") {
+                  setCreating(false);
+                  setChannelName("");
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {pinnedRooms.length > 0 && (
+          <section className="mx-v2-pinned" aria-label="置顶">
+            <div className="mx-v2-pinned-label">置顶</div>
+            <div className="mx-v2-pinned-grid">
+              {pinnedRooms.map((room) => {
+                const assistant =
+                  room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
+                const isSelected = room.id === props.roomId;
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    className="mx-v2-pinned-tile"
+                    data-on={isSelected || undefined}
+                    onClick={() => props.onOpenRoom(room.id)}
+                    onContextMenu={(event) => openRoomContextMenu(event, room)}
+                    aria-label={room.title}
+                  >
+                    <span className="mx-v2-pinned-avatar">
+                      {room.kind === "dm" ? (
+                        <AssistantFace
+                          assistant={assistant}
+                          size={30}
+                          working={workingInRoom(room.id)}
+                          animate
+                        />
+                      ) : (
+                        <RoomFace size={30} room={room} assistants={space.assistants} />
+                      )}
+                    </span>
+                    <span className="mx-v2-pinned-name">{room.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <div className="mx-v2-scope-bar">
+          <div className="mx-v2-scope-tabs" role="tablist" aria-label="列表分类">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveScope === "all"}
+              className="mx-v2-scope-tab"
+              data-on={effectiveScope === "all" || undefined}
+              onClick={() => setScope("all")}
+            >
+              全部
+            </button>
+            {ui.visibleTabs.attention && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === "attention"}
+                className="mx-v2-scope-tab"
+                data-on={effectiveScope === "attention" || undefined}
+                onClick={() => setScope("attention")}
+              >
+                <span>待关注</span>
+                {attentionCount > 0 && <span className="mx-v2-scope-badge">{attentionCount}</span>}
+              </button>
+            )}
+            {ui.visibleTabs.dm && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === "dm"}
+                className="mx-v2-scope-tab"
+                data-on={effectiveScope === "dm" || undefined}
+                onClick={() => setScope("dm")}
+              >
+                助手
+              </button>
+            )}
+            {ui.visibleTabs.channel && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === "channel"}
+                className="mx-v2-scope-tab"
+                data-on={effectiveScope === "channel" || undefined}
+                onClick={() => setScope("channel")}
+              >
+                频道
+              </button>
+            )}
+            {ui.visibleTabs.topic && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={effectiveScope === "topic"}
+                className="mx-v2-scope-tab"
+                data-on={effectiveScope === "topic" || undefined}
+                onClick={() => setScope("topic")}
+              >
+                话题
+              </button>
+            )}
+          </div>
+
+          <div className="mx-v2-popover-anchor" data-mx-popover="">
+            <button
+              type="button"
+              className="mx-v2-icon-btn"
+              data-tip="自定义显示的 Tab 页"
+              aria-label="自定义显示的 Tab 页"
+              onClick={() => setTabFilterOpen((open) => !open)}
+            >
+              <SlidersHorizontalIcon className="size-3.5" />
+            </button>
+            {tabFilterOpen && (
+              <div className="mx-v2-menu-popover" role="menu">
+                <div className="mx-v2-menu-title">显示的 Tab 页</div>
+                {CUSTOMIZABLE_TABS.map((tab) => {
+                  const checked = ui.visibleTabs[tab.key];
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      className="mx-v2-menu-item"
+                      data-on={checked || undefined}
+                      onClick={() => toggleVisibleTab(tab.key)}
+                    >
+                      <span className="mx-v2-menu-box">{checked ? "✓" : ""}</span>
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mx-v2-scroll">
+        {effectiveScope === "all" && (
+          <>
+            {allActiveRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
+            {allActiveRooms.length === 0 && (
+              <div className="mx-v2-empty-hint">
+                {needle !== "" ? "没有匹配的对话" : "当前活跃对话已全部收起"}
+              </div>
+            )}
+            {freshAssistants.length > 0 && needle === "" && (
+              <>
+                <div className="mx-v2-section-label">还没聊过</div>
+                {freshAssistants.map(renderFreshAssistantRow)}
+              </>
+            )}
+          </>
+        )}
+
+        {effectiveScope === "dm" && (
+          <>
+            {dmRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+            {dmFresh.map(renderFreshAssistantRow)}
+            {dmRooms.length === 0 && dmFresh.length === 0 && (
+              <div className="mx-v2-empty-hint">没有匹配的助手</div>
+            )}
+          </>
+        )}
+
+        {effectiveScope === "channel" && (
+          <>
+            {channelRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+            {channelRooms.length === 0 && <div className="mx-v2-empty-hint">没有匹配的频道</div>}
+          </>
+        )}
+
+        {effectiveScope === "topic" && (
+          <>
+            {topics.map(({ task, recordSeq }) => {
+              const doer = assistantOf(space, task.doerId);
+              const last = threadReplies(space, recordSeq, task.roomId).at(-1);
+              return (
+                <div
+                  key={task.id}
+                  className="mx-v2-row"
+                  onClick={() => props.onOpenThread(task.roomId, recordSeq)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      props.onOpenThread(task.roomId, recordSeq);
+                    }
+                  }}
+                >
+                  <div className="mx-v2-row-avatar">
+                    <AssistantFace
+                      assistant={doer}
+                      size={32}
+                      working={task.status === "running"}
+                      animate
+                    />
+                  </div>
+                  <div className="mx-v2-row-main">
+                    <div className="mx-v2-row-top">
+                      <span className="mx-v2-row-title">{task.title}</span>
+                      <span className="mx-v2-row-time">
+                        {listTime(last?.at ?? task.startedAt, now)}
+                      </span>
+                    </div>
+                    <div className="mx-v2-row-preview">
+                      {doer?.name}：
+                      {oneLine(last?.text ?? (task.status === "running" ? "工作中" : ""))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {topics.length === 0 && <div className="mx-v2-empty-hint">暂无活跃话题</div>}
+          </>
+        )}
+
+        {effectiveScope === "attention" && (
+          <>
+            <div className="mx-v2-att-list">
+              {attentionItems.map(({ task, recordSeq }) => {
+                const doer = assistantOf(space, task.doerId);
+                const room = space.rooms.find((r) => r.id === task.roomId);
+                const isWaiting = task.status === "waiting";
+                return (
+                  <div
+                    key={task.id}
+                    className="mx-v2-att-card group"
+                    onClick={() => props.onOpenThread(task.roomId, recordSeq)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        props.onOpenThread(task.roomId, recordSeq);
+                      }
+                    }}
+                  >
+                    <div className="mx-v2-att-top">
+                      <span className="mx-v2-att-source">
+                        <AssistantFace assistant={doer} size={16} />
+                        <span className="mx-v2-att-who">{doer?.name ?? "助手"}</span>
+                      </span>
+                      <span className="mx-v2-att-status" data-kind={isWaiting ? "waiting" : "done"}>
+                        <span aria-hidden="true">{isWaiting ? "◔" : "✓"}</span>
+                        <span>{isWaiting ? "待拍板" : "完成"}</span>
+                      </span>
+                      <span className="mx-v2-att-hover-acts">
+                        <button
+                          type="button"
+                          className="mx-v2-att-act"
+                          data-tip="稍后查看"
+                          aria-label="稍后查看"
+                          onClick={(event) => openSnoozeMenu(event, task.id)}
+                        >
+                          <ClockIcon className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          className="mx-v2-att-act"
+                          data-tip="收尾"
+                          aria-label="收尾"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            props.onArchiveTask(task.id, true);
+                          }}
+                        >
+                          <CheckIcon className="size-3.5" />
+                        </button>
+                      </span>
+                    </div>
+                    <div className="mx-v2-att-title">{task.title}</div>
+                    <div className="mx-v2-att-foot">
+                      <span>{listTime(task.endedAt ?? task.startedAt, now)}</span>
+                      {room && <span className="mx-v2-att-room">{room.title}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+              {attentionItems.length === 0 && (
+                <div className="mx-v2-empty-hint">暂无待关注事项</div>
+              )}
+            </div>
+
+            {hasBottomDock && (
+              <>
+                {runningItems.length > 0 && (
+                  <section className="mx-v2-dock mt-auto" aria-label="运行中">
+                    <button
+                      type="button"
+                      className="mx-v2-dock-head"
+                      onClick={() => setRunningOpen((v) => !v)}
+                    >
+                      <span>运行中</span>
+                      <span className="mx-v2-dock-right">
+                        <span>{runningItems.length}</span>
+                        {runningOpen ? (
+                          <ChevronDownIcon className="size-3.5" />
+                        ) : (
+                          <ChevronRightIcon className="size-3.5" />
+                        )}
+                      </span>
+                    </button>
+                    {runningOpen && (
+                      <div className="mx-v2-dock-body">
+                        {runningItems.map(({ task, recordSeq }) => {
+                          const doer = assistantOf(space, task.doerId);
+                          return (
+                            <button
+                              key={task.id}
+                              type="button"
+                              className="mx-v2-running-card"
+                              onClick={() => props.onOpenThread(task.roomId, recordSeq)}
+                            >
+                              <div className="mx-v2-running-top">
+                                <span className="mx-v2-running-spin" aria-hidden="true" />
+                                <span className="mx-v2-running-who">{doer?.name ?? "助手"}</span>
+                                <span className="mx-v2-running-time">
+                                  {listTime(task.startedAt, now)}
+                                </span>
+                              </div>
+                              <div className="mx-v2-running-title">{task.title}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {snoozedItems.length > 0 && (
+                  <section
+                    className={`mx-v2-dock ${runningItems.length === 0 ? "mt-auto" : ""}`}
+                    aria-label="已暂缓"
+                  >
+                    <button
+                      type="button"
+                      className="mx-v2-dock-head"
+                      onClick={() => setSnoozedOpen((v) => !v)}
+                    >
+                      <span>已暂缓</span>
+                      <span className="mx-v2-dock-right">
+                        <span>{snoozedItems.length}</span>
+                        {snoozedOpen ? (
+                          <ChevronDownIcon className="size-3.5" />
+                        ) : (
+                          <ChevronRightIcon className="size-3.5" />
+                        )}
+                      </span>
+                    </button>
+                    {snoozedOpen && (
+                      <div className="mx-v2-dock-body">
+                        {snoozedItems.map(({ task, recordSeq }) => {
+                          const entry = ui.snoozedTasks[task.id];
+                          const doer = assistantOf(space, task.doerId);
+                          return (
+                            <div
+                              key={task.id}
+                              className="mx-v2-settled-row group"
+                              onClick={() => props.onOpenThread(task.roomId, recordSeq)}
+                              role="button"
+                              tabIndex={0}
+                            >
+                              <AssistantFace assistant={doer} size={18} />
+                              <span className="mx-v2-settled-title">{task.title}</span>
+                              <span className="mx-v2-settled-time">{entry?.label ?? ""}</span>
+                              <button
+                                type="button"
+                                className="mx-v2-settled-restore"
+                                data-tip="取消暂缓"
+                                aria-label="取消暂缓"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  unsnoozeTask(task.id);
+                                }}
+                              >
+                                <RotateCcwIcon className="size-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+
+                {settledItems.length > 0 && (
+                  <section
+                    className={`mx-v2-dock ${
+                      runningItems.length + snoozedItems.length === 0 ? "mt-auto" : ""
+                    }`}
+                    aria-label="已结尾"
+                  >
+                    <button
+                      type="button"
+                      className="mx-v2-dock-head"
+                      onClick={() => setSettledOpen((v) => !v)}
+                    >
+                      <span>已结尾</span>
+                      <span className="mx-v2-dock-right">
+                        <span>{settledItems.length}</span>
+                        {settledOpen ? (
+                          <ChevronDownIcon className="size-3.5" />
+                        ) : (
+                          <ChevronRightIcon className="size-3.5" />
+                        )}
+                      </span>
+                    </button>
+                    {settledOpen && (
+                      <div className="mx-v2-dock-body">
+                        {settledItems.map(({ task, recordSeq }) => {
+                          const doer = assistantOf(space, task.doerId);
+                          return (
+                            <div
+                              key={task.id}
+                              className="mx-v2-settled-row group"
+                              onClick={() => props.onOpenThread(task.roomId, recordSeq)}
+                              role="button"
+                              tabIndex={0}
+                            >
+                              <AssistantFace assistant={doer} size={18} />
+                              <span className="mx-v2-settled-title">{task.title}</span>
+                              <span className="mx-v2-settled-time">
+                                {listTime(task.endedAt ?? task.startedAt, now)}
+                              </span>
+                              <button
+                                type="button"
+                                className="mx-v2-settled-restore"
+                                data-tip="恢复"
+                                aria-label="恢复"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  props.onArchiveTask(task.id, false);
+                                }}
+                              >
+                                <RotateCcwIcon className="size-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                )}
+              </>
+            )}
           </>
         )}
       </div>
+
+      {contextMenu &&
+        createPortal(
+          <div
+            className="mx-popover-portal mx-v2-ctx-menu"
+            data-mx-popover=""
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            role="menu"
+          >
+            {(() => {
+              const r = contextMenu.room;
+              const isPinned = ui.pinnedRoomIds.includes(r.id);
+              const isSolved = ui.solvedRoomIds.includes(r.id);
+              const isMuted = ui.mutedRoomIds.includes(r.id);
+              const isUnread = r.unread > 0 || ui.markedUnreadRoomIds.includes(r.id);
+              return (
+                <>
+                  <button
+                    type="button"
+                    className="mx-v2-ctx-item"
+                    onClick={() => {
+                      togglePinRoom(r.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {isPinned ? (
+                      <PinOffIcon className="size-3.5" />
+                    ) : (
+                      <PinIcon className="size-3.5" />
+                    )}
+                    <span>{isPinned ? "取消置顶" : "置顶"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mx-v2-ctx-item"
+                    onClick={() => {
+                      if (isSolved) unsolveRoom(r.id);
+                      else solveRoom(r.id, r.title);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <CheckIcon className="size-3.5" />
+                    <span>{isSolved ? "重新打开" : "完成并收起"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mx-v2-ctx-item"
+                    onClick={() => {
+                      toggleMarkUnreadRoom(r.id, !isUnread);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {isUnread ? (
+                      <EyeIcon className="size-3.5" />
+                    ) : (
+                      <EyeOffIcon className="size-3.5" />
+                    )}
+                    <span>{isUnread ? "标为已读" : "标为未读"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mx-v2-ctx-item"
+                    onClick={() => {
+                      toggleMuteRoom(r.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <BellOffIcon className="size-3.5" />
+                    <span>{isMuted ? "取消免打扰" : "免打扰"}</span>
+                  </button>
+                  <div className="mx-v2-ctx-sep" />
+                  <button
+                    type="button"
+                    className="mx-v2-ctx-item"
+                    onClick={() => {
+                      props.onOpenSettings(r.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <PencilIcon className="size-3.5" />
+                    <span>编辑</span>
+                  </button>
+                  {r.kind === "dm" && (
+                    <button
+                      type="button"
+                      className="mx-v2-ctx-item danger"
+                      onClick={() => {
+                        props.onDeleteRoom(r);
+                        setContextMenu(null);
+                      }}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                      <span>删除</span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+          </div>,
+          document.body,
+        )}
+
+      {snoozeMenu &&
+        createPortal(
+          <div
+            className="mx-popover-portal mx-v2-ctx-menu"
+            data-mx-popover=""
+            style={{ left: snoozeMenu.x, top: snoozeMenu.y }}
+            role="menu"
+          >
+            <div className="mx-v2-menu-title">稍后提醒</div>
+            {computeSnoozePresets(now).map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="mx-v2-ctx-item"
+                onClick={() => {
+                  snoozeTask(snoozeMenu.taskId, { until: preset.until, label: preset.tag });
+                  setSnoozeMenu(null);
+                }}
+              >
+                <ClockIcon className="size-3.5" />
+                <span>{preset.label}</span>
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
     </aside>
   );
 }

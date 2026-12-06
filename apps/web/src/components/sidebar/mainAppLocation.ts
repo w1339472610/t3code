@@ -1,4 +1,5 @@
-import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
@@ -86,6 +87,39 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     unsubscribeLoad();
     unsubscribeResolved();
   };
+}
+
+/** The href Settings or Usage opened over, for views mounted while the modal is open. */
+export function getAppModalReturnHref() {
+  return appModalReturnHref;
+}
+
+/** The pathname Settings or Usage opened over (without query or hash). */
+export function getAppModalReturnPathname(): string | null {
+  if (appModalReturnHref === null) return null;
+  return appModalReturnHref.split(/[?#]/, 1)[0] ?? null;
+}
+
+/** The search string (including leading `?`) Settings or Usage opened over. */
+export function getAppModalReturnSearchStr(): string {
+  if (appModalReturnHref === null) return "";
+  const withoutHash = appModalReturnHref.split("#", 1)[0] ?? "";
+  const queryIndex = withoutHash.indexOf("?");
+  return queryIndex === -1 ? "" : withoutHash.slice(queryIndex);
+}
+
+/** Whether the active workspace behind any open app modal is Mira Bot (`/space`). */
+export function useIsBotMode(): boolean {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const modalOpen = isAppModalPage(pathname);
+  const routeBotMode = pathname.startsWith("/space");
+  const [backgroundBotMode, setBackgroundBotMode] = useState(() =>
+    modalOpen ? (getAppModalReturnPathname()?.startsWith("/space") ?? false) : routeBotMode,
+  );
+  if (!modalOpen && backgroundBotMode !== routeBotMode) {
+    setBackgroundBotMode(routeBotMode);
+  }
+  return modalOpen ? backgroundBotMode : routeBotMode;
 }
 
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */

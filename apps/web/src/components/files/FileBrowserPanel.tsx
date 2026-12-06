@@ -310,7 +310,11 @@ export default function FileBrowserPanel({
             });
             return;
           }
-          const inserted = composer.insertTextAtEnd(`${mention} `, { ensureLeadingBoundary: true });
+          const isBotComposer = composer.getAttachmentTargetKey().startsWith("bot:");
+          const textToInsert = isBotComposer
+            ? `@文件[${joinHostPath(cwd, relativePath)}] `
+            : `${mention} `;
+          const inserted = composer.insertTextAtEnd(textToInsert, { ensureLeadingBoundary: true });
           if (!inserted) {
             toastManager.add({
               type: "error",

@@ -1,24 +1,48 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { BOT_REF_KEYWORDS, splitBotMentions } from "@t3tools/shared/botMentions";
+import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
+import { useTheme } from "~/hooks/useTheme";
+import { globalRightPanelRef, hostRightPanel, type FileSurfaceWorkspace } from "~/rightPanelStore";
+import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
+  ForwardIcon,
   LinkIcon,
   ListChecksIcon,
   ListTodoIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
+  PinIcon,
   ReplyIcon,
+  SendIcon,
   SquareArrowOutUpRightIcon,
   ThumbsUpIcon,
+  Trash2Icon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
 
 import { AssistantFace, IdentityFace } from "./Faces";
 import { useFlash } from "./messengerContext";
+import { togglePinMessage, useMessengerUiState } from "./messengerUiStore";
 import {
   ME,
   HOST,
@@ -31,12 +55,14 @@ import {
   stepDid,
   stepDoing,
   tally,
+  TASK_WORDS,
   threadReplies,
   tookText,
   type MxActions,
   type MxChoice,
   type MxMessage,
   type MxPicture,
+  type MxSession,
   type MxSpace,
   type MxTask,
 } from "./messengerModel";
@@ -257,13 +283,7 @@ function WorkLine(props: {
   );
 }
 
-const TASK_WORDS: Record<MxTask["status"], string> = {
-  queued: "排队中",
-  running: "进行中",
-  waiting: "等你回答",
-  done: "已完成",
-  failed: "没做完",
-};
+export { TASK_WORDS };
 
 /** Mira-style main-flow task bubble: dispatch shows natural copy (thread link below); report adds the compact topic chip. */
 function TaskReportBubble(props: {
@@ -273,6 +293,7 @@ function TaskReportBubble(props: {
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly actions: MxActions;
   readonly onOpen: () => void;
+  readonly markdownContext: MarkdownContext;
 }) {
   const { space, message } = props;
   const task = message.task;
@@ -280,7 +301,7 @@ function TaskReportBubble(props: {
   return (
     <div className="mx-bubble" data-kind={message.kind}>
       <QuoteList space={space} quoted={props.quoted} userName={props.userName} />
-      {message.text !== "" && <Markdown text={message.text} />}
+      {message.text !== "" && <Markdown text={message.text} context={props.markdownContext} />}
       {showTopicChip && (
         <button type="button" className="mx-topic-chip" onClick={props.onOpen}>
           <MessageSquareIcon className="mx-topic-chip-icon" />
@@ -520,34 +541,50 @@ function ChoiceCard(props: {
 
 /** What can be done with a message, by the bubble, on hover. */
 function HoverBar(props: {
+  readonly space: MxSpace;
+  readonly sessions: ReadonlyArray<MxSession>;
   readonly message: MxMessage;
+  readonly userName: string;
+  readonly inThread: boolean;
   readonly hasThread: boolean;
+  readonly onOpenThread: () => void;
   readonly actions: MxActions;
 }) {
-  const { message, actions } = props;
+  const { space, message, actions } = props;
   const flash = useFlash();
+  const ui = useMessengerUiState();
   const [menu, setMenu] = useState(false);
   const liked =
     message.reacts?.some((react) => react.word === "赞" && react.who.includes(ME)) === true;
+  const pinned = (ui.pinnedMessageSeqs[message.roomId] ?? []).includes(message.seq);
   const task = message.task;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the menu on a click elsewhere or Escape (document listeners) while it is open
-  useEffect(() => {
-    if (!menu) return;
-    const close = (event: PointerEvent) => {
-      if (!(event.target instanceof Element) || event.target.closest(".mx-acts") === null) {
-        setMenu(false);
-      }
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenu(false);
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menu]);
+  const room = space.rooms.find((candidate) => candidate.id === message.roomId);
+  const bindingAssistantId =
+    message.by !== ME && message.by !== HOST
+      ? message.by
+      : room?.kind === "dm"
+        ? room.assistantId
+        : undefined;
+  const binding =
+    bindingAssistantId === undefined
+      ? undefined
+      : space.bindings?.find(
+          (candidate) =>
+            candidate.roomId === message.roomId && candidate.assistantId === bindingAssistantId,
+        );
+  const canOpenSession =
+    task?.sessionTitle !== undefined ||
+    (binding !== undefined && actions.openThreadSession !== undefined);
+  const openSession = () => {
+    if (task?.sessionTitle !== undefined) {
+      actions.openSession(task.id);
+      return;
+    }
+    if (binding !== undefined && actions.openThreadSession !== undefined) {
+      const assistantName = assistantOf(space, binding.assistantId)?.name ?? binding.assistantId;
+      actions.openThreadSession(binding.threadId, assistantName);
+    }
+  };
   const copy = async (text: string, done: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -556,11 +593,22 @@ function HoverBar(props: {
       return;
     }
     flash(done);
-    setMenu(false);
   };
   const link = `/space?channel=${encodeURIComponent(message.roomId)}${
     message.thread === undefined ? "" : `&thread=${message.thread}`
   }#msg-${message.seq}`;
+  const sender = speakerName(space, message.by, props.userName);
+  const shareText =
+    message.text.trim() !== "" ? message.text.trim() : task !== undefined ? task.title : "";
+  const forwardToRoom = (targetRoomId: string, targetTitle: string) => {
+    if (shareText === "") {
+      flash("这条消息没有可转发的文字");
+      return;
+    }
+    actions.send(targetRoomId, `转发来自 ${sender}：\n${shareText}`);
+    flash(`已转发到「${targetTitle}」`);
+  };
+  const topicLabel = props.hasThread ? "在话题中回复" : "新建话题";
   return (
     <div className="mx-acts" data-open={menu || undefined}>
       <button
@@ -583,120 +631,231 @@ function HoverBar(props: {
       >
         <ReplyIcon />
       </button>
-      {props.hasThread && (
+      {!props.inThread && (
         <button
           type="button"
-          aria-label="在话题中回复"
-          data-tip="在话题中回复"
+          aria-label={topicLabel}
+          data-tip={topicLabel}
           data-tip-pos="below"
-          onClick={() => actions.openThread(message.roomId, message.seq)}
+          onClick={props.onOpenThread}
         >
           <MessageSquareIcon />
         </button>
       )}
-      <i />
-      <button
-        type="button"
-        aria-label="更多"
-        data-tip="更多"
-        data-tip-pos="below"
-        data-on={menu || undefined}
-        aria-expanded={menu}
-        onClick={() => setMenu((value) => !value)}
-      >
-        <MoreHorizontalIcon />
-      </button>
-      {menu && (
-        <div className="mx-menu" role="menu">
-          <button
-            type="button"
-            className="mx-menu-item"
-            onClick={() => void copy(message.text, "已复制文字")}
-          >
-            <CopyIcon />
-            复制文字
-          </button>
-          <button
-            type="button"
-            className="mx-menu-item"
-            onClick={() => void copy(link, "已复制链接")}
-          >
-            <LinkIcon />
-            复制链接
-          </button>
-          {task?.sessionTitle !== undefined && (
+      <Menu open={menu} onOpenChange={setMenu}>
+        <MenuTrigger
+          render={
             <button
               type="button"
-              className="mx-menu-item"
-              onClick={() => {
-                actions.openSession(task.id);
-                setMenu(false);
-              }}
-            >
-              <SquareArrowOutUpRightIcon />
-              打开会话
-            </button>
+              aria-label="更多"
+              data-tip={menu ? undefined : "更多"}
+              data-tip-pos="below"
+              data-on={menu || undefined}
+            />
+          }
+        >
+          <MoreHorizontalIcon />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem onClick={() => void copy(shareText, "已复制文字")}>
+            <CopyIcon className="size-4" />
+            <MenuItemLabel>复制文字</MenuItemLabel>
+          </MenuItem>
+          <MenuSeparator />
+          <MenuSub>
+            <MenuSubTrigger>
+              <ForwardIcon className="size-4" />
+              <span>转发</span>
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              {space.rooms.map((target) => (
+                <MenuItem key={target.id} onClick={() => forwardToRoom(target.id, target.title)}>
+                  <MenuItemLabel>
+                    {target.kind === "channel" ? `# ${target.title}` : target.title}
+                  </MenuItemLabel>
+                </MenuItem>
+              ))}
+            </MenuSubPopup>
+          </MenuSub>
+          {canOpenSession && (
+            <MenuItem onClick={openSession}>
+              <SquareArrowOutUpRightIcon className="size-4" />
+              <MenuItemLabel>打开会话</MenuItemLabel>
+            </MenuItem>
           )}
-          <button
-            type="button"
-            className="mx-menu-item"
-            onClick={() => {
-              flash("演示：接上功能后这里会记成一条事项");
-              setMenu(false);
-            }}
-          >
-            <ListTodoIcon />
-            记为事项
-          </button>
-          {QUICK_WORDS.map((word) => (
-            <button
-              type="button"
-              key={word}
-              className="mx-menu-item"
-              onClick={() => {
-                actions.toggleReaction(message.roomId, message.seq, word);
-                setMenu(false);
-              }}
-            >
-              <span className="mx-react-glyph">{GLYPHS[word]}</span>
-              {word}
-            </button>
-          ))}
-        </div>
-      )}
+          {actions.sendToSession !== undefined && (
+            <MenuSub>
+              <MenuSubTrigger>
+                <SendIcon className="size-4" />
+                <span>发给会话</span>
+              </MenuSubTrigger>
+              <MenuSubPopup>
+                {props.sessions.length === 0 ? (
+                  <MenuItem disabled>
+                    <MenuItemLabel>暂无可用会话</MenuItemLabel>
+                  </MenuItem>
+                ) : (
+                  props.sessions.map((session) => (
+                    <MenuItem
+                      key={session.threadId}
+                      onClick={() => {
+                        if (shareText === "") {
+                          flash("这条消息没有可发送的文字");
+                          return;
+                        }
+                        actions.sendToSession?.(session.threadId, session.title, shareText);
+                      }}
+                    >
+                      <MenuItemLabel>{session.title}</MenuItemLabel>
+                    </MenuItem>
+                  ))
+                )}
+              </MenuSubPopup>
+            </MenuSub>
+          )}
+          <MenuSub>
+            <MenuSubTrigger>
+              <MoreHorizontalIcon className="size-4" />
+              <span>更多</span>
+            </MenuSubTrigger>
+            <MenuSubPopup>
+              <MenuItem
+                onClick={() => {
+                  togglePinMessage(message.roomId, message.seq);
+                  flash(pinned ? "已取消置顶" : "已置顶消息");
+                }}
+              >
+                <PinIcon className="size-4" />
+                <MenuItemLabel>{pinned ? "取消置顶" : "置顶消息"}</MenuItemLabel>
+              </MenuItem>
+              <MenuItem onClick={() => void copy(link, "已复制链接")}>
+                <LinkIcon className="size-4" />
+                <MenuItemLabel>复制链接</MenuItemLabel>
+              </MenuItem>
+              <MenuItem onClick={() => flash("演示：接上功能后这里会记成一条事项")}>
+                <ListTodoIcon className="size-4" />
+                <MenuItemLabel>记为事项</MenuItemLabel>
+              </MenuItem>
+              <MenuSeparator />
+              {QUICK_WORDS.map((word) => (
+                <MenuItem
+                  key={word}
+                  onClick={() => actions.toggleReaction(message.roomId, message.seq, word)}
+                >
+                  <span className="mx-menu-glyph">{GLYPHS[word]}</span>
+                  <MenuItemLabel>{word}</MenuItemLabel>
+                </MenuItem>
+              ))}
+            </MenuSubPopup>
+          </MenuSub>
+          {(actions.recallMessage !== undefined || actions.deleteMessage !== undefined) && (
+            <>
+              <MenuSeparator />
+              {actions.recallMessage !== undefined && (
+                <MenuItem
+                  variant="destructive"
+                  onClick={() => actions.recallMessage?.(message.roomId, message.seq)}
+                >
+                  <Undo2Icon className="size-4" />
+                  <MenuItemLabel>撤回</MenuItemLabel>
+                </MenuItem>
+              )}
+              {actions.deleteMessage !== undefined && (
+                <MenuItem
+                  variant="destructive"
+                  onClick={() => actions.deleteMessage?.(message.roomId, message.seq)}
+                >
+                  <Trash2Icon className="size-4" />
+                  <MenuItemLabel>彻底删除</MenuItemLabel>
+                </MenuItem>
+              )}
+            </>
+          )}
+        </MenuPopup>
+      </Menu>
     </div>
   );
 }
 
-/** What a person wrote, as they wrote it; assistants they name are picked out. */
+/**
+ * What a person wrote, as they wrote it; the assistants, sessions, and topics they name are
+ * picked out.
+ */
+function fileRefBaseName(filePath: string): string {
+  const normalized = filePath.replace(/[/\\]+$/, "");
+  return normalized.split(/[/\\]/).at(-1) || filePath;
+}
+
 function TypedText(props: { readonly text: string }) {
-  const parts = props.text.split(/(@[^\s@，。！？、,.!?：:]+)/g).filter((part) => part !== "");
+  const { resolvedTheme } = useTheme();
+  const parts = splitBotMentions(props.text);
+  const labels = parts.map((part) =>
+    part.type === "text"
+      ? part.text
+      : part.type === "name"
+        ? `@${part.name}`
+        : `@${BOT_REF_KEYWORDS[part.kind]}[${part.title}]`,
+  );
   return (
     <div className="mx-text">
-      {stampKeys(parts).map((part) =>
-        part.value.startsWith("@") ? (
-          <span key={part.key} className="mx-mention">
-            {part.value}
+      {stampKeys(labels).map(({ key, value }, index) => {
+        const part = parts[index];
+        if (!part || part.type === "text") return value;
+        if (part.type === "ref" && part.kind === "file") {
+          return (
+            <span
+              key={key}
+              className="mx-mention"
+              data-kind="file"
+              data-tip={part.title}
+              data-tip-pos="above"
+            >
+              <PierreEntryIcon
+                pathValue={part.title}
+                kind="file"
+                theme={resolvedTheme}
+                className="size-3.5 shrink-0"
+              />
+              <span>{fileRefBaseName(part.title)}</span>
+            </span>
+          );
+        }
+        return (
+          <span key={key} className="mx-mention">
+            {value}
           </span>
-        ) : (
-          part.value
-        ),
-      )}
+        );
+      })}
     </div>
   );
+}
+
+interface MarkdownContext {
+  readonly environmentId: EnvironmentId | undefined;
+  readonly threadRef: ScopedThreadRef | undefined;
+  readonly cwd: string | undefined;
 }
 
 /** An assistant's words: markdown. */
-function Markdown(props: { readonly text: string }) {
+function Markdown(props: { readonly text: string; readonly context: MarkdownContext }) {
   return (
     <div className="mx-md">
-      <ChatMarkdown text={props.text} cwd={undefined} lineBreaks className="wrap-anywhere" />
+      <ChatMarkdown
+        text={props.text}
+        cwd={props.context.cwd}
+        threadRef={props.context.threadRef}
+        environmentId={props.context.environmentId}
+        lineBreaks
+        className="wrap-anywhere"
+      />
     </div>
   );
 }
 
 export interface MessageItemProps {
   readonly space: MxSpace;
+  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly sessions?: ReadonlyArray<MxSession> | undefined;
   readonly message: MxMessage;
   readonly now: number;
   readonly userName: string;
@@ -718,6 +877,48 @@ export interface MessageItemProps {
 /** One line of a conversation, as Mira draws it: avatar, a small name row, a bubble. */
 export function MessageItem(props: MessageItemProps) {
   const { space, message, now, userName, actions } = props;
+  const projects = useProjects();
+  const task = message.task;
+  const environmentId = props.environmentId ?? undefined;
+  const room = space.rooms.find((candidate) => candidate.id === message.roomId);
+  const own = message.by === ME;
+  const bindingAssistantId =
+    !own && message.by !== HOST ? message.by : room?.kind === "dm" ? room.assistantId : undefined;
+  const binding =
+    bindingAssistantId === undefined
+      ? undefined
+      : space.bindings?.find(
+          (candidate) =>
+            candidate.roomId === message.roomId && candidate.assistantId === bindingAssistantId,
+        );
+  // The session a message comes from: a task's, its topic's, or the assistant's in this room.
+  const sessionThreadId = task?.threadId ?? props.rootTask?.threadId ?? binding?.threadId;
+  const sessionRef =
+    environmentId !== undefined && sessionThreadId !== undefined
+      ? scopeThreadRef(environmentId, ThreadId.make(sessionThreadId))
+      : undefined;
+  const session = useQuietThreadShell(sessionRef ?? null);
+  const sessionProject =
+    environmentId !== undefined && session !== null
+      ? projects.find(
+          (project) => project.environmentId === environmentId && project.id === session.projectId,
+        )
+      : undefined;
+  const sessionRoot = session?.worktreePath ?? sessionProject?.workspaceRoot;
+  const sessionWorkspace: FileSurfaceWorkspace | undefined =
+    sessionRoot === undefined
+      ? undefined
+      : {
+          workspaceRoot: sessionRoot,
+          ...(sessionProject === undefined
+            ? {}
+            : { projectName: sessionProject.title, projectId: sessionProject.id }),
+        };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps this message's session hosted in the global right panel, as a session view hosts its thread, while the message is shown
+  useLayoutEffect(() => {
+    if (sessionRef === undefined || environmentId === undefined) return;
+    return hostRightPanel(sessionRef, globalRightPanelRef(environmentId), sessionWorkspace);
+  }, [sessionRef, environmentId, sessionWorkspace]);
   if (message.by === HOST) {
     return (
       <div className="mx-sys" data-chat-msg={message.seq}>
@@ -725,10 +926,14 @@ export function MessageItem(props: MessageItemProps) {
       </div>
     );
   }
-  const own = message.by === ME;
   const assistant = own ? undefined : assistantOf(space, message.by);
   const working = message.state === "working";
-  const task = message.task;
+  const markdownContext: MarkdownContext = {
+    environmentId,
+    threadRef:
+      sessionRef ?? (environmentId !== undefined ? globalRightPanelRef(environmentId) : undefined),
+    cwd: sessionRoot,
+  };
   const grouped = props.grouped === true;
   const quotedSeqs = grouped
     ? []
@@ -757,6 +962,7 @@ export function MessageItem(props: MessageItemProps) {
         quoted={quotedList}
         actions={actions}
         onOpen={openThread}
+        markdownContext={markdownContext}
       />
     );
   } else if (working) {
@@ -786,7 +992,7 @@ export function MessageItem(props: MessageItemProps) {
               : undefined
           }
         />
-        {message.text !== "" && <Markdown text={message.text} />}
+        {message.text !== "" && <Markdown text={message.text} context={markdownContext} />}
         {message.state === "failed" && actions.retryTurn !== undefined && (
           <div style={{ marginTop: 8 }}>
             <button
@@ -809,7 +1015,7 @@ export function MessageItem(props: MessageItemProps) {
           (assistant === undefined ? (
             <TypedText text={message.text} />
           ) : message.text !== "" ? (
-            <Markdown text={message.text} />
+            <Markdown text={message.text} context={markdownContext} />
           ) : null)}
         <Reactions space={space} message={message} userName={userName} actions={actions} />
       </div>
@@ -884,12 +1090,16 @@ export function MessageItem(props: MessageItemProps) {
         <div className="mx-lead">
           <div className="mx-rowline">
             {bubble}
-            {own && (
-              <span className="mx-receipt" data-read>
-                <CheckIcon style={{ width: 10, height: 10 }} />
-              </span>
-            )}
-            <HoverBar message={message} hasThread={showThread} actions={actions} />
+            <HoverBar
+              space={space}
+              sessions={props.sessions ?? []}
+              message={message}
+              userName={userName}
+              inThread={props.inThread === true}
+              hasThread={showThread || message.kind === "report"}
+              onOpenThread={openThread}
+              actions={actions}
+            />
           </div>
           {showChoice && (
             <ChoiceCard

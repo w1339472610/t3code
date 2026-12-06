@@ -9,8 +9,10 @@ import {
   assistantCitationNavigation,
 } from "../../lib/assistantCitationNavigation";
 import {
+  getAppModalReturnSearchStr,
   startMainAppLocationTracking,
   useCloseAppModal,
+  useIsBotMode,
   useNavigateToMainApp,
 } from "./mainAppLocation";
 
@@ -31,8 +33,10 @@ const citation: AssistantCitation = {
 function ReturnControls() {
   const closeAppModal = useCloseAppModal();
   const navigateToMainApp = useNavigateToMainApp();
+  const isBotMode = useIsBotMode();
   return (
     <>
+      <span data-testid="bot-mode">{isBotMode ? "bot" : "sessions"}</span>
       <button type="button" onClick={() => void closeAppModal()}>
         Close modal
       </button>
@@ -125,5 +129,27 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+  });
+
+  it("preserves bot mode and space search while Settings or Usage is open over /space", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/space?channel=dm-mira" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+    expect(getAppModalReturnSearchStr()).toBe("?channel=dm-mira");
+
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.href).toBe("/space?channel=dm-mira"));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("sessions");
+
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("sessions");
   });
 });
