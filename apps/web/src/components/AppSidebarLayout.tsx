@@ -55,7 +55,7 @@ import {
   triggerModeSlide,
 } from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
-import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { SidebarBrandWidthProbe, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isAppModalPage, useIsBotMode } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import {
@@ -573,6 +573,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
+              <SidebarChromeHeader isElectron={isElectron} />
               {hasVisitedBotSidebar ? (
                 <div
                   className={cn("flex min-h-0 flex-1 flex-col", !isMessagesMode && "hidden")}

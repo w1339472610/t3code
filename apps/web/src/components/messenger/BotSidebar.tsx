@@ -2,7 +2,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { getAppModalReturnSearchStr, isAppModalPage } from "../sidebar/mainAppLocation";
-import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
+import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
 import { CONNECTED_APPS_CATALOG } from "./connectedAppsCatalog";
 import { type BotAppAccessMap, ConnectedAppsDialog } from "./ConnectedAppsDialog";
@@ -331,7 +331,6 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
 
   return (
     <div className="mx-bot-sidebar flex min-h-0 flex-1 flex-col">
-      <SidebarChromeHeader isElectron={props.isElectron} />
       {space === null ? (
         <div className="flex flex-1 items-center justify-center px-4 text-xs text-muted-foreground">
           {botSpace.error !== null ? `连接失败：${botSpace.error}` : "正在连接空间…"}

@@ -344,7 +344,9 @@ it("adds an assistant mention once from a message action in a channel", async ()
       input.element().querySelector('[data-kind="assistant"][data-raw="@开发助手"]'),
     ).not.toBeNull(),
   );
-  const chip = input.element().querySelector('[data-kind="assistant"][data-raw="@开发助手"]')!;
+  const chip = input
+    .element()
+    .querySelector('[data-kind="assistant"][data-raw="@开发助手"]') as HTMLElement;
   await expect.element(chip).toHaveTextContent("@开发助手");
 
   await userEvent.keyboard("请接一下{Enter}");
