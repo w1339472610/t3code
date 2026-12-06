@@ -1,6 +1,15 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  AssetWorkspaceContextNotFoundError,
+  type AssetCreateUrlInput,
+  type AssetResource,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -9,15 +18,41 @@ import "~/index.css";
 import "~/components/ChatView";
 import { getMessengerUiState, updateMockSpace } from "~/components/messenger/messengerUiStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { readThreadShell } from "~/state/entities";
 import { globalRightPanelRef, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
   installFakeEnvironment,
+  republishShellSnapshot,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
+
+/**
+ * Signs a workspace file's URL for `threadId` only: the server finds the file's folder through
+ * the thread the request names, and knows no thread for a panel of its own.
+ */
+function signWorkspaceFileUrls(threadId: string) {
+  const minted: AssetResource[] = [];
+  const answer = answerRpc(WS_METHODS.assetsCreateUrl, (input: AssetCreateUrlInput) => {
+    minted.push(input.resource);
+    return input.resource._tag === "workspace-file" && input.resource.threadId === threadId
+      ? Effect.succeed({
+          relativeUrl: `/api/assets/signed/${threadId}/page.html`,
+          expiresAt: 4_102_444_800_000,
+        })
+      : Effect.fail(new AssetWorkspaceContextNotFoundError({ resource: input.resource }));
+  });
+  return {
+    /** Each distinct resource the app asked for, oldest first. */
+    requested: () => [...new Set(minted.map((resource) => JSON.stringify(resource)))],
+    [Symbol.dispose]: () => answer[Symbol.dispose](),
+  };
+}
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -90,10 +125,12 @@ it("shares one global right panel across Mira Bot (/space) and session views", a
   await expect.element(page.getByRole("button", { name: "Diff", exact: true })).toBeVisible();
 });
 
-it("opens a file linked in a bot message in the global right panel", async () => {
+it("previews a page linked in a bot message in the global right panel", async () => {
   await page.viewport(1440, 900);
   const thread = threadWithHistory("thread-bot-link", 1);
   using _environment = installFakeEnvironment([thread]);
+  await republishShellSnapshot();
+  using assets = signWorkspaceFileUrls(thread.id);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -115,7 +152,7 @@ it("opens a file linked in a bot message in the global right panel", async () =>
         roomId: "dm-lead",
         by: "lead",
         at: space.now - 1000,
-        text: "页面改好了，看 [notes.md](/workspace/render/notes.md)。",
+        text: "页面改好了，看 [index.html](/workspace/render/index.html)。",
         kind: "answer",
       },
     ],
@@ -126,9 +163,104 @@ it("opens a file linked in a bot message in the global right panel", async () =>
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
+  // A reader clicks once the page has settled: the session's workspace arrives with its shell.
+  const sessionRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(thread.id));
+  await expect.poll(() => readThreadShell(sessionRef)).not.toBeNull();
 
-  const link = page.getByRole("link", { name: /notes\.md/ });
+  const link = page.getByRole("link", { name: /index\.html/ });
   await expect.element(link).toBeVisible();
   await userEvent.click(link);
-  await expect.element(page.getByRole("button", { name: "notes.md", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "index.html", exact: true })).toBeVisible();
+  await expect
+    .poll(() => document.querySelector('iframe[title="index.html"]')?.getAttribute("src") ?? "", {
+      timeout: 10000,
+    })
+    .toContain(`/api/assets/signed/${thread.id}/page.html`);
+  expect(assets.requested()).toEqual([
+    JSON.stringify({
+      _tag: "workspace-file",
+      threadId: thread.id,
+      path: "/workspace/render/index.html",
+    }),
+  ]);
+});
+
+it("previews a file tab saved without a thread with a thread of its project", async () => {
+  await page.viewport(1440, 900);
+  const thread = threadWithHistory("thread-stale-tab", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await republishShellSnapshot();
+  using assets = signWorkspaceFileUrls(thread.id);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const panelRef = globalRightPanelRef(ENVIRONMENT_ID);
+  useRightPanelStore.getState().removeThread(panelRef);
+
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/space?mock=1"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const sessionRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(thread.id));
+  await expect.poll(() => readThreadShell(sessionRef)).not.toBeNull();
+
+  // A tab saved before tabs carried a thread keeps its project and folder, and has no thread.
+  act(() => {
+    useRightPanelStore.getState().openFile(panelRef, "index.html", undefined, {
+      workspaceRoot: "/workspace/render",
+      projectName: "render",
+      projectId: PROJECT_ID,
+    });
+  });
+
+  await expect
+    .poll(() => document.querySelector('iframe[title="index.html"]')?.getAttribute("src") ?? "", {
+      timeout: 10000,
+    })
+    .toContain(`/api/assets/signed/${thread.id}/page.html`);
+  expect(assets.requested()).toEqual([
+    JSON.stringify({
+      _tag: "workspace-file",
+      threadId: thread.id,
+      path: "/workspace/render/index.html",
+    }),
+  ]);
+});
+
+it("previews a file of the session page in the global right panel with that session's thread", async () => {
+  await page.viewport(1440, 900);
+  const thread = threadWithHistory("thread-page-preview", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using assets = signWorkspaceFileUrls(thread.id);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const panelRef = globalRightPanelRef(ENVIRONMENT_ID);
+  useRightPanelStore.getState().removeThread(panelRef);
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect
+    .poll(() => document.querySelector("[data-chat-column]"), { timeout: 10000 })
+    .not.toBeNull();
+  act(() => {
+    useRightPanelStore.getState().openFile(panelRef, "index.html");
+  });
+
+  await expect
+    .poll(() => document.querySelector('iframe[title="index.html"]')?.getAttribute("src") ?? "", {
+      timeout: 10000,
+    })
+    .toContain(`/api/assets/signed/${thread.id}/page.html`);
+  expect(assets.requested()).toEqual([
+    JSON.stringify({
+      _tag: "workspace-file",
+      threadId: thread.id,
+      path: "/workspace/render/index.html",
+    }),
+  ]);
 });

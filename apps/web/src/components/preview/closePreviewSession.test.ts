@@ -90,6 +90,27 @@ describe("closePreviewSession", () => {
     expect(closePreview).toHaveBeenCalledWith({ threadId: "thread-1", tabId: "tab-1" });
   });
 
+  it("remembers the panel that showed a foreign thread's tab, not its owner", async () => {
+    applyPreviewServerSnapshot(threadRef, snapshot);
+    const panelRef = {
+      environmentId: threadRef.environmentId,
+      threadId: "panel-1" as ScopedThreadRef["threadId"],
+    };
+    await closePreviewSession({
+      closePreview: ({ input }) => {
+        expect(input).toEqual({ threadId: "thread-1", tabId: "tab-1" });
+        return Promise.resolve(AsyncResult.success(undefined));
+      },
+      snapshot,
+      tabId: snapshot.tabId,
+      threadRef,
+      reopenThreadRef: panelRef,
+    });
+    expect(useClosedViewStore.getState().entries).toMatchObject([
+      { kind: "browser", threadRef: panelRef, snapshot },
+    ]);
+  });
+
   it("keeps a tab this desktop renders mounted until the server has closed it", async () => {
     setPrimaryEnvironment(threadRef.environmentId);
     const desktopSnapshot = { ...snapshot, runtime: "server" as const };

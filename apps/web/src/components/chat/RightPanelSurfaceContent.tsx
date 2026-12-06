@@ -12,13 +12,15 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useLayoutEffect } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { findPreviewTabThreadRef } from "../../previewStateStore";
 import {
+  hostRightPanel,
   type FileSurfaceWorkspace,
   type RightPanelSurface,
   useRightPanelStore,
@@ -64,10 +66,37 @@ interface RightPanelFileProps {
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
+  /** The thread whose workspace a file tab reads when it carries none of its own. */
+  readonly threadRef?: ScopedThreadRef | undefined;
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
   readonly onOpenFile: (relativePath: string, workspace?: FileSurfaceWorkspace) => void;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
+}
+
+/**
+ * A tab opened from another thread keeps that thread's links and browser previews landing in the
+ * panel showing it, after the chat that opened the tab is gone.
+ */
+function FileSurfaceThreadHost(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly hostRef: ScopedThreadRef;
+  readonly workspaceRoot: string;
+  readonly projectName: string;
+  readonly projectId: ProjectId | undefined;
+}) {
+  const { threadRef, hostRef, workspaceRoot, projectName, projectId } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes a file tab's thread to the panel showing it
+  useLayoutEffect(() => {
+    if (scopedThreadKey(threadRef) === scopedThreadKey(hostRef)) return;
+    return hostRightPanel(threadRef, hostRef, {
+      workspaceRoot,
+      threadRef,
+      projectName,
+      ...(projectId ? { projectId } : {}),
+    });
+  }, [threadRef, hostRef, workspaceRoot, projectName, projectId]);
+  return null;
 }
 
 export function RightPanelSurfaceContent(props: {
@@ -103,7 +132,11 @@ export function RightPanelSurfaceContent(props: {
         <Suspense fallback={null}>
           <PreviewPanel
             mode="embedded"
-            threadRef={threadRef}
+            threadRef={
+              (surface.resourceId
+                ? findPreviewTabThreadRef(threadRef.environmentId, surface.resourceId)
+                : null) ?? threadRef
+            }
             tabId={surface.resourceId}
             configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
             visible={visible}
@@ -288,10 +321,21 @@ export function RightPanelSurfaceContent(props: {
             workspaceRoot,
             ...(projectName ? { projectName } : {}),
             ...(projectId ? { projectId } : {}),
+            ...(surface.threadRef ? { threadRef: surface.threadRef } : {}),
           }
         : undefined;
+      const fileThreadRef = surfaceOriginWorkspace?.threadRef ?? files.threadRef;
       return (
         <Suspense fallback={null}>
+          {fileThreadRef && surfaceOriginWorkspace ? (
+            <FileSurfaceThreadHost
+              threadRef={fileThreadRef}
+              hostRef={threadRef}
+              workspaceRoot={surfaceOriginWorkspace.workspaceRoot}
+              projectName={projectName ?? ""}
+              projectId={projectId}
+            />
+          ) : null}
           <FilePreviewPanel
             key={`${props.environmentId}:${
               attachment ? `attachment:${attachment.id}` : workspaceRoot
@@ -300,7 +344,7 @@ export function RightPanelSurfaceContent(props: {
             cwd={workspaceRoot ?? ""}
             projectName={projectName ?? ""}
             projectId={projectId}
-            threadRef={threadRef}
+            threadRef={fileThreadRef ?? threadRef}
             composerDraftTarget={props.composerDraftTarget}
             keybindings={props.keybindings}
             availableEditors={files.availableEditors}

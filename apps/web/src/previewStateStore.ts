@@ -3,6 +3,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type DesktopPreviewColorScheme,
   type DesktopPreviewFavicon,
+  type EnvironmentId,
   type PreviewEvent,
   type PreviewListResult,
   type PreviewSessionSnapshot,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { previewRuntimeTabId } from "./browser/previewRuntimeTabId";
 import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
@@ -179,6 +181,96 @@ export function readActivePreviewSessions(): Record<string, ThreadPreviewState> 
 
 export function readThreadPreviewState(ref: ScopedThreadRef): ThreadPreviewState {
   return appAtomRegistry.get(previewStateAtom(scopedThreadKey(ref)));
+}
+
+/** The thread whose preview state holds `tabId`. */
+export function findPreviewTabThreadRef(
+  environmentId: EnvironmentId,
+  tabId: string,
+): ScopedThreadRef | null {
+  for (const [threadKey, ref] of appAtomRegistry.get(previewThreadRefsAtom)) {
+    if (
+      ref.environmentId === environmentId &&
+      appAtomRegistry.get(previewStateAtom(threadKey)).sessions[tabId]
+    ) {
+      return ref;
+    }
+  }
+  return null;
+}
+
+export interface PanelPreviewState {
+  readonly sessions: Record<string, PreviewSessionSnapshot>;
+  readonly desktopByTabId: Record<string, DesktopPreviewOverlay>;
+  /** Runtime ids, each resolved under the thread that owns the tab. */
+  readonly runtimeTabIds: Record<string, string>;
+  readonly owners: Record<string, ScopedThreadRef>;
+}
+
+const EMPTY_PANEL_PREVIEW_STATE: PanelPreviewState = Object.freeze({
+  sessions: {},
+  desktopByTabId: {},
+  runtimeTabIds: {},
+  owners: {},
+});
+
+const sameIndex = (previous: Record<string, unknown>, next: Record<string, unknown>): boolean => {
+  const keys = Object.keys(next);
+  return (
+    Object.keys(previous).length === keys.length && keys.every((key) => previous[key] === next[key])
+  );
+};
+
+/**
+ * Tabs shown together in one panel, each read from the thread that owns it: a workspace panel
+ * lists its own tabs beside the browsers an assistant opened for the user.
+ */
+export const panelPreviewStateAtom = Atom.family((key: string) => {
+  let previous = EMPTY_PANEL_PREVIEW_STATE;
+  return Atom.make((get): PanelPreviewState => {
+    const [environmentId, tabIds] = JSON.parse(key) as [EnvironmentId, string[]];
+    const refs = get(previewThreadRefsAtom);
+    const active = get(activePreviewSessionsAtom);
+    const next: PanelPreviewState = {
+      sessions: {},
+      desktopByTabId: {},
+      runtimeTabIds: {},
+      owners: {},
+    };
+    for (const tabId of tabIds) {
+      for (const [threadKey, ref] of refs) {
+        const state = active[threadKey];
+        const snapshot = ref.environmentId === environmentId ? state?.sessions[tabId] : undefined;
+        if (!snapshot || !state) continue;
+        next.sessions[tabId] = snapshot;
+        const overlay = state.desktopByTabId[tabId];
+        if (overlay) next.desktopByTabId[tabId] = overlay;
+        next.runtimeTabIds[tabId] = previewRuntimeTabId(ref, state.serverEpoch, tabId);
+        next.owners[tabId] = ref;
+        break;
+      }
+    }
+    // A tab outside this panel changed: keep the last result so its readers do not re-render.
+    if (
+      sameIndex(previous.sessions, next.sessions) &&
+      sameIndex(previous.desktopByTabId, next.desktopByTabId) &&
+      sameIndex(previous.runtimeTabIds, next.runtimeTabIds) &&
+      sameIndex(previous.owners, next.owners)
+    ) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`preview:panel:${key}`));
+});
+
+export function usePanelPreviewState(
+  ref: ScopedThreadRef | null,
+  tabIds: Iterable<string>,
+): PanelPreviewState {
+  return useAtomValue(
+    panelPreviewStateAtom(JSON.stringify([ref?.environmentId ?? null, [...tabIds].toSorted()])),
+  );
 }
 
 export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEvent): void {

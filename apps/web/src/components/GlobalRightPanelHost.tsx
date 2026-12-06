@@ -4,6 +4,7 @@ import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-action
 import {
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  type ProjectId,
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -16,10 +17,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePreviewAvailable } from "../browser/previewRuntime";
 import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { isElectron } from "../env";
-import {
-  GlobalRightPanelHostContext,
-  useGlobalRightPanelBridge,
-} from "../globalRightPanelBridge";
+import { GlobalRightPanelHostContext, useGlobalRightPanelBridge } from "../globalRightPanelBridge";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
@@ -31,9 +29,10 @@ import { focusActivePanelTerminal, focusTerminal, isTerminalFocused } from "../l
 import { cn } from "../lib/utils";
 import { requestWorkspaceContentFocus } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
-import { setActivePreviewTab, useThreadPreviewState } from "../previewStateStore";
+import { setActivePreviewTab, usePanelPreviewState } from "../previewStateStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import {
+  fileSigningThread,
   type FileSurfaceWorkspace,
   globalRightPanelRef,
   selectActiveRightPanelSurface,
@@ -47,6 +46,7 @@ import {
   useEnvironmentSupportsServerBrowser,
   useProjects,
   useServerConfigs,
+  useThreadShellsForProjectRefs,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { previewEnvironment } from "../state/preview";
@@ -61,7 +61,7 @@ import { RightPanelMaximizeControl } from "./chat/PanelLayoutControls";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { addBrowserSurface } from "./preview/addBrowserSurface";
-import { usePreviewSession } from "./preview/usePreviewSession";
+import { useAssistantPreviewSessions, usePreviewSession } from "./preview/usePreviewSession";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Toggle } from "./ui/toggle";
@@ -72,15 +72,12 @@ const NOOP = () => undefined;
 
 function PreviewSessionSync({ threadRef }: { threadRef: ScopedThreadRef }) {
   usePreviewSession(threadRef);
+  useAssistantPreviewSessions(threadRef.environmentId);
   return null;
 }
 
 function isDedicatedListDetailRoute(pathname: string): boolean {
-  return (
-    pathname === "/pull-requests" ||
-    pathname === "/issues" ||
-    pathname === "/workflows"
-  );
+  return pathname === "/pull-requests" || pathname === "/issues" || pathname === "/workflows";
 }
 
 function isSurfaceVisibleWithoutThread(surface: RightPanelSurface): boolean {
@@ -121,14 +118,14 @@ export function GlobalRightPanelHost(props: {
         workspaceRoot: effectiveWorkspaceRoot,
         ...(effectiveProjectName ? { projectName: effectiveProjectName } : {}),
         ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+        ...(threadBridge ? { threadRef: threadBridge.threadRef } : {}),
       }
     : undefined;
 
   const serverConfigs = useServerConfigs();
   const serverConfig =
     activeEnvironmentId !== null ? (serverConfigs.get(activeEnvironmentId) ?? null) : null;
-  const availableEditors =
-    threadBridge?.availableEditors ?? serverConfig?.availableEditors ?? [];
+  const availableEditors = threadBridge?.availableEditors ?? serverConfig?.availableEditors ?? [];
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
 
   const canOperatePreview = useEnvironmentScope(activeEnvironmentId, AuthPreviewOperateScope);
@@ -170,6 +167,34 @@ export function GlobalRightPanelHost(props: {
   const rightPanelPresent = presence.present;
   const renderedSurface = presence.value?.activeSurface ?? null;
   const renderedSurfaces = presence.value?.surfaces ?? [];
+  // The server signs a file through a thread. A file tab that carries none of its own, such as
+  // one saved before tabs did, is signed by a thread of its project that reads the same folder.
+  const renderedFileSurface =
+    renderedSurface !== null &&
+    (renderedSurface.kind === "file" || renderedSurface.kind === "files")
+      ? renderedSurface
+      : null;
+  const renderedFileProjectId =
+    (renderedFileSurface?.projectId as ProjectId | undefined) ?? effectiveProjectId;
+  const renderedFileProject = projects.find(
+    (project) =>
+      project.environmentId === activeEnvironmentId && project.id === renderedFileProjectId,
+  );
+  const projectThreads = useThreadShellsForProjectRefs(
+    renderedFileSurface !== null &&
+      renderedFileSurface.threadRef === undefined &&
+      activeEnvironmentId !== null &&
+      renderedFileProjectId !== null
+      ? [{ environmentId: activeEnvironmentId, projectId: renderedFileProjectId }]
+      : [],
+  );
+  const fileSigningRef =
+    renderedFileSurface?.threadRef ??
+    fileSigningThread(
+      projectThreads,
+      renderedFileProject?.workspaceRoot,
+      renderedFileSurface?.workspaceRoot ?? renderedFileProject?.workspaceRoot,
+    );
   const rightPanelMaximized =
     !suppressGlobalPanel &&
     !modalOpen &&
@@ -182,9 +207,16 @@ export function GlobalRightPanelHost(props: {
     () => EMPTY_PENDING_SURFACE_IDS,
   );
 
-  const activePreviewState = useThreadPreviewState(panelRef);
+  // Each tab is read under the thread that owns it: assistants open browsers in their own threads.
+  const panelPreview = usePanelPreviewState(
+    panelRef,
+    rightPanelState.surfaces.flatMap((surface) =>
+      surface.kind === "preview" && surface.resourceId ? [surface.resourceId] : [],
+    ),
+  );
   const resolvePreviewRuntimeTabId = panelRef
-    ? (tabId: string) => previewRuntimeTabId(panelRef, activePreviewState.serverEpoch, tabId)
+    ? (tabId: string) =>
+        panelPreview.runtimeTabIds[tabId] ?? previewRuntimeTabId(panelRef, null, tabId)
     : undefined;
 
   const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(activeEnvironmentId);
@@ -197,11 +229,7 @@ export function GlobalRightPanelHost(props: {
   for (const session of knownTerminalSessions ?? []) {
     terminalLabelsById.set(
       session.target.terminalId,
-      resolveTerminalSessionLabel(
-        session.target.terminalId,
-        session.state.summary,
-        messages,
-      ),
+      resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
     );
   }
 
@@ -238,7 +266,7 @@ export function GlobalRightPanelHost(props: {
 
   const duplicateBrowserSurfaceStable = useStableCallback((surface: RightPanelSurface) => {
     if (surface.kind !== "preview" || !surface.resourceId) return;
-    const source = activePreviewState.sessions[surface.resourceId];
+    const source = panelPreview.sessions[surface.resourceId];
     if (!source) return;
     createBrowserSurface(undefined, source);
   });
@@ -336,7 +364,7 @@ export function GlobalRightPanelHost(props: {
     if (!panelRef) return;
     useRightPanelStore.getState().activateSurface(panelRef, surface.id);
     if (surface.kind === "preview" && surface.resourceId) {
-      setActivePreviewTab(panelRef, surface.resourceId);
+      setActivePreviewTab(panelPreview.owners[surface.resourceId] ?? panelRef, surface.resourceId);
     } else if (surface.kind === "terminal") {
       focusActivePanelTerminal(panelRef);
     }
@@ -529,6 +557,20 @@ export function GlobalRightPanelHost(props: {
   const effectiveLayoutControls =
     threadBridge !== null ? threadBridge.layoutControls : fallbackLayoutControls;
 
+  const renderedPreviewOwner =
+    renderedSurface !== null &&
+    renderedSurface.kind === "preview" &&
+    renderedSurface.resourceId !== null
+      ? (panelPreview.owners[renderedSurface.resourceId] ?? panelRef)
+      : panelRef;
+  // A tab of another thread cannot be annotated into this thread's chat.
+  const previewAnnotationTarget =
+    threadBridge !== null &&
+    (renderedSurface?.kind !== "preview" ||
+      renderedPreviewOwner?.threadId === threadBridge.threadRef.threadId)
+      ? threadBridge.onSendAnnotation
+      : NOOP;
+
   const rightPanelContent =
     panelRef && activeEnvironmentId ? (
       <RightPanelSurfaceContent
@@ -543,7 +585,7 @@ export function GlobalRightPanelHost(props: {
         workspaceMutationId={threadBridge?.workspaceMutationId ?? null}
         workspaceRevision={threadBridge?.workspaceRevision ?? null}
         getShortcutContext={getShortcutContext}
-        onSendAnnotation={threadBridge?.onSendAnnotation ?? NOOP}
+        onSendAnnotation={previewAnnotationTarget}
         onCloseSurface={closeSurfaceStable}
         sideChatParentPanel={
           threadBridge?.sideChatParentPanel ?? {
@@ -586,6 +628,7 @@ export function GlobalRightPanelHost(props: {
           projectId: effectiveProjectId ?? undefined,
           projectName: effectiveProjectName,
           workspaceRoot: effectiveWorkspaceRoot,
+          threadRef: threadBridge?.threadRef ?? fileSigningRef,
           availableEditors,
           pendingSurfaceIds: threadBridge?.pendingFileSurfaceIds ?? fallbackPendingFileIds,
           onOpenFile: threadBridge?.onOpenFile ?? openFallbackFileStable,
@@ -640,8 +683,8 @@ export function GlobalRightPanelHost(props: {
             environmentId={panelRef.environmentId}
             activeSurfaceId={renderedSurface?.id ?? null}
             pendingSurfaceIds={threadBridge?.pendingFileSurfaceIds ?? fallbackPendingFileIds}
-            previewSessions={activePreviewState.sessions}
-            desktopByTabId={activePreviewState.desktopByTabId}
+            previewSessions={panelPreview.sessions}
+            desktopByTabId={panelPreview.desktopByTabId}
             previewRuntimeTabId={resolvePreviewRuntimeTabId}
             terminalLabelsById={terminalLabelsById}
             onActivate={activateSurfaceStable}

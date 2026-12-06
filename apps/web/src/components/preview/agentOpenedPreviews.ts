@@ -20,14 +20,17 @@ import {
   usePreviewMiniPlayerStore,
 } from "../../previewMiniPlayerStore";
 import {
+  findPreviewTabThreadRef,
   previewNavStatus,
   previewStateAtom,
   previewThreadRefsAtom,
   type ThreadPreviewState,
 } from "../../previewStateStore";
 import {
+  globalRightPanelRef,
   type RightPanelSurface,
   selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
   useRightPanelStore,
 } from "../../rightPanelStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
@@ -35,6 +38,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
+import { isAssistantConversation } from "./usePreviewSession";
 
 /**
  * Shows browsers an agent or another client revealed for a thread: floating
@@ -63,25 +67,110 @@ export function revealServerTabs(
 }
 
 /**
- * Keeps a thread's browser panel tabs and floating browser in step with its
- * preview sessions. Server-hosted sessions are only complete once the first
- * list has loaded; before that, a missing session is not a closed one.
+ * Tabs of `threadRef`'s panel that `sessions` does not list but a thread still owns. An
+ * assistant conversation has no chat to float a browser over, so the browsers it opens show in
+ * the workspace panel; only the owning thread's sessions say when such a tab has closed.
  */
-export function followPreviewSessions(threadRef: ScopedThreadRef, state: ThreadPreviewState): void {
+function tabsOwnedElsewhere(
+  threadRef: ScopedThreadRef,
+  sessions: ThreadPreviewState["sessions"],
+): string[] {
+  const { byThreadKey } = useRightPanelStore.getState();
+  return selectThreadRightPanelState(byThreadKey, threadRef).surfaces.flatMap((surface) => {
+    if (surface.kind !== "preview" || !surface.resourceId || sessions[surface.resourceId]) {
+      return [];
+    }
+    return findPreviewTabThreadRef(threadRef.environmentId, surface.resourceId) === null
+      ? []
+      : [surface.resourceId];
+  });
+}
+
+/**
+ * Keeps a thread's browser panel tabs and floating browser in step with its
+ * preview sessions, as tabs of `panelRef`'s panel. Server-hosted sessions are only complete
+ * once the first list has loaded; before that, a missing session is not a closed one.
+ */
+export function followPreviewSessions(
+  threadRef: ScopedThreadRef,
+  state: ThreadPreviewState,
+  panelRef: ScopedThreadRef = threadRef,
+): void {
   if (readEnvironmentSupportsServerBrowser(threadRef.environmentId) && !state.listLoaded) return;
   const sessions = Object.values(state.sessions);
-  useRightPanelStore.getState().reconcileBrowserSurfaces(
-    threadRef,
-    sessions.map((session) => session.tabId),
-    new Set(
-      sessions
-        .filter((session) => session.runtime === "server" && session.reveal === false)
-        .map((session) => session.tabId),
-    ),
-  );
+  useRightPanelStore
+    .getState()
+    .reconcileBrowserSurfaces(
+      panelRef,
+      [
+        ...sessions.map((session) => session.tabId),
+        ...tabsOwnedElsewhere(panelRef, state.sessions),
+      ],
+      new Set(
+        sessions
+          .filter((session) => session.runtime === "server" && session.reveal === false)
+          .map((session) => session.tabId),
+      ),
+    );
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
   if (source?.kind === "browser" && !state.sessions[source.tabId]) miniPlayer.close(threadRef);
+}
+
+/**
+ * An assistant conversation's reveals, shown in the workspace panel. Its sync starts with the
+ * opening event, so a tab that event introduced is not part of the first list's baseline.
+ */
+function assistantReveals(
+  previous: ThreadPreviewState,
+  next: ThreadPreviewState,
+): ReadonlyArray<PreviewSessionSnapshot> {
+  if (previous.sessions === next.sessions) return [];
+  return Object.values(next.sessions).filter((session) => {
+    if (session.runtime !== "server" || session.reveal !== true) return false;
+    if (previous.suppressedTabIds.has(session.tabId)) return false;
+    const before = previous.sessions[session.tabId];
+    if (!previous.listLoaded && before === undefined) return false;
+    const requested = session.revealRequest;
+    return requested ? before?.revealRequest?.id !== requested.id : before === undefined;
+  });
+}
+
+function followAssistantPreviews(
+  threadRef: ScopedThreadRef,
+  previous: ThreadPreviewState,
+  next: ThreadPreviewState,
+): void {
+  if (!readEnvironmentSupportsServerBrowser(threadRef.environmentId)) return;
+  const panelRef = globalRightPanelRef(threadRef.environmentId);
+  const panelTabIds = () =>
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      panelRef,
+    ).surfaces.flatMap((surface) =>
+      surface.kind === "preview" && surface.resourceId ? [surface.resourceId] : [],
+    );
+  if (next.listLoaded) {
+    followPreviewSessions(threadRef, next, panelRef);
+  } else {
+    // Before the first list a missing session may only be unlisted, so nothing is dropped.
+    useRightPanelStore.getState().reconcileBrowserSurfaces(
+      panelRef,
+      [...panelTabIds(), ...Object.keys(next.sessions)],
+      new Set(
+        Object.values(next.sessions)
+          .filter((session) => session.reveal === false)
+          .map((session) => session.tabId),
+      ),
+    );
+  }
+  const autoShow = getClientSettings().browserAutoShowFloatingPreview;
+  for (const session of assistantReveals(previous, next)) {
+    if (!autoShow && session.revealRequest?.force !== true) continue;
+    if (panelTabIds().includes(session.tabId)) {
+      useRightPanelStore.getState().revealSurface(panelRef, `browser:${session.tabId}`);
+    }
+  }
 }
 
 /**
@@ -110,6 +199,10 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
   return appAtomRegistry.subscribe(atom, (next) => {
     const before = previous;
     previous = next;
+    if (isAssistantConversation(threadRef.threadId)) {
+      followAssistantPreviews(threadRef, before, next);
+      return;
+    }
     // Reveals run first so a revealed tab floats before it gains a panel tab.
     const revealed = freshlyRevealedServerTabs(before, next);
     if (revealed.length > 0) {

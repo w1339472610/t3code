@@ -2049,6 +2049,7 @@ export default function ChatView(props: ChatViewProps) {
           workspaceRoot: activeWorkspaceRoot,
           ...(activeProject?.title ? { projectName: activeProject.title } : {}),
           ...(activeProject?.id ? { projectId: activeProject.id } : {}),
+          threadRef: activeThreadRef,
         }
       : undefined;
     useRightPanelStore.getState().absorbThreadIntoHost(activeThreadRef, rightPanelRef, workspace);
@@ -3828,7 +3829,8 @@ export default function ChatView(props: ChatViewProps) {
             projectId: activeThread.projectId,
             pullRequests: visiblePullRequests,
             linkedPullRequest: linkedThreadPullRequest,
-            branchPullRequest: activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
+            branchPullRequest:
+              activeThreadShell?.branchPullRequest ?? activeThread.branchPullRequest,
             onBack:
               pullRequestsSurfaceAvailable && visiblePullRequestCount > 1
                 ? addPullRequestsSurfaceStable

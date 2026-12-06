@@ -14,6 +14,8 @@ import {
   applyPreviewServerSnapshot,
   beginPreviewSessionClose,
   cancelPreviewSessionClose,
+  findPreviewTabThreadRef,
+  panelPreviewStateAtom,
   previewStateAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
@@ -445,5 +447,47 @@ describe("previewStateStore (single-tab)", () => {
       url: "http://localhost:5173/new",
       title: "New",
     });
+  });
+
+  it("reads a panel's tabs from the threads that own them", () => {
+    const assistant = scopeThreadRef(environmentId, ThreadId.make("bot:dm-lead:lead"));
+    applyPreviewServerSnapshot(ref, makeSnapshot());
+    applyPreviewServerSnapshot(
+      assistant,
+      makeSnapshot({ threadId: "bot:dm-lead:lead", tabId: "tab_b" }),
+    );
+    applyPreviewServerSnapshot(ref, makeSnapshot({ threadId: "thread-1", tabId: "tab_c" }));
+
+    expect(findPreviewTabThreadRef(environmentId, "tab_b")).toEqual(assistant);
+    expect(findPreviewTabThreadRef(environmentId, "tab_missing")).toBeNull();
+
+    const atom = panelPreviewStateAtom(JSON.stringify([environmentId, ["tab_b", "tab_c"]]));
+    const panel = appAtomRegistry.get(atom);
+    expect(Object.keys(panel.sessions)).toEqual(["tab_b", "tab_c"]);
+    expect(panel.owners).toEqual({ tab_b: assistant, tab_c: ref });
+
+    let notifications = 0;
+    const stop = appAtomRegistry.subscribe(atom, () => {
+      notifications += 1;
+    });
+    // A tab outside the panel changes: nothing to re-render.
+    applyPreviewServerSnapshot(
+      ref,
+      makeSnapshot({ threadId: "thread-1", tabId: "tab_a", updatedAt: "2026-01-01T00:00:01.000Z" }),
+    );
+    expect(notifications).toBe(0);
+
+    applyPreviewServerSnapshot(
+      assistant,
+      makeSnapshot({
+        threadId: "bot:dm-lead:lead",
+        tabId: "tab_b",
+        navStatus: { _tag: "Success", url: "http://localhost:5173/done", title: "Done" },
+        updatedAt: "2026-01-01T00:00:02.000Z",
+      }),
+    );
+    stop();
+    expect(notifications).toBe(1);
+    expect(appAtomRegistry.get(atom).sessions.tab_b?.navStatus).toMatchObject({ title: "Done" });
   });
 });

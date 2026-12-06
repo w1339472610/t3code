@@ -3,6 +3,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
@@ -49,6 +50,8 @@ export interface FileSurfaceWorkspace {
   readonly workspaceRoot: string;
   readonly projectName?: string | null;
   readonly projectId?: string | null;
+  /** The thread whose workspace this is. The server signs a file's preview URL by thread. */
+  readonly threadRef?: ScopedThreadRef | undefined;
 }
 
 export type RightPanelSurface =
@@ -73,6 +76,7 @@ export type RightPanelSurface =
       workspaceRoot?: string;
       projectName?: string;
       projectId?: string;
+      threadRef?: ScopedThreadRef;
     }
   | {
       id: `file:${string}` | `attachment:${string}`;
@@ -87,6 +91,7 @@ export type RightPanelSurface =
       workspaceRoot?: string;
       projectName?: string;
       projectId?: string;
+      threadRef?: ScopedThreadRef;
     }
   | {
       id: `pull-request:${string}`;
@@ -173,7 +178,7 @@ export const WORKFLOWS_PANEL_REF = scopeThreadRef(
 );
 
 /** Workspace-wide right panel shared across Mira Bot (/space) and session views. */
-export const GLOBAL_RIGHT_PANEL_THREAD_ID = ThreadId.make("global-right-panel");
+const GLOBAL_RIGHT_PANEL_THREAD_ID = ThreadId.make("global-right-panel");
 
 const globalRightPanelRefs = new Map<EnvironmentId, ScopedThreadRef>();
 
@@ -185,10 +190,6 @@ export function globalRightPanelRef(environmentId: EnvironmentId): ScopedThreadR
     globalRightPanelRefs.set(environmentId, ref);
   }
   return ref;
-}
-
-export function isGlobalRightPanelRef(ref: ScopedThreadRef | null | undefined): boolean {
-  return ref != null && ref.threadId === GLOBAL_RIGHT_PANEL_THREAD_ID;
 }
 
 /**
@@ -607,19 +608,21 @@ function workspaceFields(workspace: FileSurfaceWorkspace | undefined): {
   workspaceRoot?: string;
   projectName?: string;
   projectId?: string;
+  threadRef?: ScopedThreadRef;
 } {
   if (!workspace?.workspaceRoot) return {};
   return {
     workspaceRoot: workspace.workspaceRoot,
     ...(workspace.projectName ? { projectName: workspace.projectName } : {}),
     ...(workspace.projectId ? { projectId: workspace.projectId } : {}),
+    ...(workspace.threadRef ? { threadRef: workspace.threadRef } : {}),
   };
 }
 
 function surfaceWorkspace(
   surface: Pick<
     Extract<RightPanelSurface, { kind: "file" | "files" }>,
-    "workspaceRoot" | "projectName" | "projectId"
+    "workspaceRoot" | "projectName" | "projectId" | "threadRef"
   >,
 ): FileSurfaceWorkspace | undefined {
   if (!surface.workspaceRoot) return undefined;
@@ -627,7 +630,23 @@ function surfaceWorkspace(
     workspaceRoot: surface.workspaceRoot,
     ...(surface.projectName ? { projectName: surface.projectName } : {}),
     ...(surface.projectId ? { projectId: surface.projectId } : {}),
+    ...(surface.threadRef ? { threadRef: surface.threadRef } : {}),
   };
+}
+
+/**
+ * A thread the server can sign the files of `workspaceRoot` with: it reads them through a
+ * thread's own worktree, or through the project's root when the thread has none.
+ */
+export function fileSigningThread(
+  shells: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id" | "worktreePath">>,
+  projectRoot: string | undefined,
+  workspaceRoot: string | undefined,
+): ScopedThreadRef | undefined {
+  const root = workspaceRoot ?? projectRoot;
+  if (root === undefined) return undefined;
+  const shell = shells.find((candidate) => (candidate.worktreePath ?? projectRoot) === root);
+  return shell === undefined ? undefined : scopeThreadRef(shell.environmentId, shell.id);
 }
 
 /**

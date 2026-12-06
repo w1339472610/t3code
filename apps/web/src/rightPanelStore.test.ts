@@ -6,6 +6,7 @@ import { useClosedViewStore } from "./closedViewStore";
 import { linkedThreadTitle } from "./linkedThreadSurface";
 import { reopenClosedView } from "./reopenClosedView";
 import {
+  fileSigningThread,
   hostRightPanel,
   migratePersistedRightPanelState,
   pullRequestSurface,
@@ -73,6 +74,47 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
       "file:other.ts",
     );
+  });
+
+  it("keeps the thread whose workspace a file tab reads on the tab", () => {
+    const store = useRightPanelStore.getState();
+    const unhost = hostRightPanel(refB, refA, {
+      workspaceRoot: "/bot/workspaces/dev",
+      projectName: "开发助手",
+      threadRef: refB,
+    });
+    store.openFile(refB, "index.html");
+    store.navigateFolder(refA, "file:index.html", "docs", "docs/index.html");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toEqual([
+      expect.objectContaining({
+        id: "file:docs",
+        workspaceRoot: "/bot/workspaces/dev",
+        projectName: "开发助手",
+        threadRef: refB,
+      }),
+    ]);
+    unhost();
+  });
+
+  it("signs a file tab without a thread with a thread of its project that reads the same folder", () => {
+    const worktreeThread = {
+      environmentId: refA.environmentId,
+      id: refA.threadId,
+      worktreePath: "/repo/.worktrees/feature",
+    };
+    const projectThread = {
+      environmentId: refA.environmentId,
+      id: refB.threadId,
+      worktreePath: null,
+    };
+    const shells = [worktreeThread, projectThread];
+    expect(fileSigningThread(shells, "/repo", "/repo")).toEqual(refB);
+    expect(fileSigningThread(shells, "/repo", "/repo/.worktrees/feature")).toEqual(refA);
+    expect(fileSigningThread(shells, "/repo", undefined)).toEqual(refB);
+    expect(fileSigningThread([], "/repo", "/repo")).toBeUndefined();
+    expect(fileSigningThread(shells, undefined, undefined)).toBeUndefined();
   });
 
   it("records single and bulk tab closes, newest first", () => {

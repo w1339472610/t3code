@@ -14,7 +14,12 @@ import { m } from "../i18n/messages";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
 import { readLocalApi } from "../localApi";
-import { setActivePreviewTab, useThreadPreviewState } from "../previewStateStore";
+import {
+  findPreviewTabThreadRef,
+  readThreadPreviewState,
+  setActivePreviewTab,
+  useThreadPreviewState,
+} from "../previewStateStore";
 import {
   selectActiveRightPanelSurface,
   selectThreadRightPanelState,
@@ -53,12 +58,17 @@ export function useRightPanelSurfaceClose(input: {
 
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
     // Without preview access, server state remains until an authorized close or restart.
+    const owner =
+      surface.kind === "preview" && surface.resourceId
+        ? (findPreviewTabThreadRef(ref.environmentId, surface.resourceId) ?? ref)
+        : ref;
     if (canOperatePreview && surface.kind === "preview" && surface.resourceId) {
       void closePreviewSession({
         closePreview,
-        snapshot: previewState.sessions[surface.resourceId] ?? null,
+        snapshot: readThreadPreviewState(owner).sessions[surface.resourceId] ?? null,
         tabId: surface.resourceId,
-        threadRef: ref,
+        threadRef: owner,
+        reopenThreadRef: ref,
       });
     }
     if (
@@ -132,7 +142,10 @@ export function useRightPanelSurfaceClose(input: {
       threadRef,
     );
     if (nextActiveSurface?.kind === "preview" && nextActiveSurface.resourceId) {
-      setActivePreviewTab(threadRef, nextActiveSurface.resourceId);
+      setActivePreviewTab(
+        findPreviewTabThreadRef(threadRef.environmentId, nextActiveSurface.resourceId) ?? threadRef,
+        nextActiveSurface.resourceId,
+      );
     }
     focusPanelTerminalAfterClose(threadRef, activeSurfaceId);
   };

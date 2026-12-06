@@ -19,7 +19,7 @@ import {
   resetPreviewStateForTests,
   type ThreadPreviewState,
 } from "../../previewStateStore";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { globalRightPanelRef, useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
   dockFloatingPreviewInPanel,
@@ -509,5 +509,68 @@ describe("startAgentOpenedPreviews", () => {
       revision: 3,
     });
     expect(floatingTabId()).toBeNull();
+  });
+
+  it("shows an assistant's browser in the workspace panel instead of floating it", () => {
+    using _following = following();
+    const assistant = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("bot:dm-lead:lead"));
+    const panelKey = scopedThreadKey(globalRightPanelRef("env-1" as EnvironmentId));
+    reconcilePreviewServerSessions(assistant, { sessions: [], serverEpoch, revision: 1 });
+
+    const opened = serverTab({
+      threadId: "bot:dm-lead:lead",
+      tabId: "tab_bot",
+      revealRequest: { id: "r1", force: true },
+    });
+    applyPreviewServerEvent(assistant, {
+      type: "opened",
+      threadId: "bot:dm-lead:lead",
+      tabId: opened.tabId,
+      createdAt: opened.updatedAt,
+      snapshot: opened,
+      serverEpoch,
+      revision: 2,
+    });
+    expect(useRightPanelStore.getState().byThreadKey[panelKey]).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "browser:tab_bot",
+    });
+    expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(assistant)]).toBeUndefined();
+    expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
+  });
+
+  it("keeps an assistant's tab through the panel's own refresh until the assistant closes it", () => {
+    using _following = following();
+    const assistant = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("bot:dm-lead:lead"));
+    const panel = globalRightPanelRef("env-1" as EnvironmentId);
+    reconcilePreviewServerSessions(assistant, { sessions: [], serverEpoch, revision: 1 });
+    const opened = serverTab({ threadId: "bot:dm-lead:lead", tabId: "tab_bot" });
+    applyPreviewServerEvent(assistant, {
+      type: "opened",
+      threadId: "bot:dm-lead:lead",
+      tabId: opened.tabId,
+      createdAt: opened.updatedAt,
+      snapshot: opened,
+      serverEpoch,
+      revision: 2,
+    });
+
+    reconcilePreviewServerSessions(panel, {
+      sessions: [serverTab({ threadId: "global-right-panel", tabId: "tab_own" })],
+      serverEpoch,
+      revision: 1,
+    });
+    expect(browserTabs(scopedThreadKey(panel))).toEqual(["browser:tab_bot", "browser:tab_own"]);
+    expect(floatingTabId()).toBeNull();
+
+    applyPreviewServerEvent(assistant, {
+      type: "closed",
+      threadId: "bot:dm-lead:lead",
+      tabId: opened.tabId,
+      createdAt: opened.updatedAt,
+      serverEpoch,
+      revision: 3,
+    });
+    expect(browserTabs(scopedThreadKey(panel))).toEqual(["browser:tab_own"]);
   });
 });

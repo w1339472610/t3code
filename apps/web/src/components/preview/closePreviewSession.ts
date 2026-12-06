@@ -20,6 +20,8 @@ interface ClosePreviewSessionInput<E> {
   readonly snapshot: PreviewSessionSnapshot | null;
   readonly tabId: string;
   readonly threadRef: ScopedThreadRef;
+  /** Where the tab was shown, so recently closed reopens it there rather than in its owner. */
+  readonly reopenThreadRef?: ScopedThreadRef;
 }
 
 export async function closePreviewSession<E>(
@@ -45,7 +47,7 @@ export async function closePreviewSession<E>(
   if (input.snapshot) {
     useClosedViewStore.getState().remember({
       kind: "browser",
-      threadRef: input.threadRef,
+      threadRef: input.reopenThreadRef ?? input.threadRef,
       snapshot: input.snapshot,
     });
   }

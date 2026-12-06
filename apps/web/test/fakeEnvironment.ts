@@ -457,6 +457,20 @@ const subscribeConfig = () =>
   );
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 
+const shellSnapshot = (): ReadonlyArray<OrchestrationV2ShellStreamItem> => [
+  {
+    kind: "snapshot",
+    snapshot: {
+      schemaVersion: 1,
+      snapshotSequence: sequence,
+      projects,
+      threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
+      archivedThreads: [],
+    },
+  },
+  { kind: "synchronized" },
+];
+
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
     Effect.gen(function* () {
@@ -514,27 +528,12 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
-    subscribe<OrchestrationV2ShellStreamItem>(
-      [
-        {
-          kind: "snapshot",
-          snapshot: {
-            schemaVersion: 1,
-            snapshotSequence: sequence,
-            projects,
-            threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
-            archivedThreads: [],
-          },
-        },
-        { kind: "synchronized" },
-      ],
-      (queue) => {
-        shellSubscriber = queue;
-        return () => {
-          if (shellSubscriber === queue) shellSubscriber = null;
-        };
-      },
-    ),
+    subscribe<OrchestrationV2ShellStreamItem>(shellSnapshot(), (queue) => {
+      shellSubscriber = queue;
+      return () => {
+        if (shellSubscriber === queue) shellSubscriber = null;
+      };
+    }),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
@@ -727,6 +726,19 @@ export async function rejectPendingCommand(message: string): Promise<void> {
 
 export function hasPendingAssetUrl(): boolean {
   return pendingAssetUrls.length > 0;
+}
+
+/**
+ * Publishes the installed threads to the shell subscription an earlier app left open. The app's
+ * atom registry outlives a test, so a later app in the same file keeps the earlier fixtures'
+ * thread list until this runs.
+ */
+export async function republishShellSnapshot(): Promise<void> {
+  if (shellSubscriber === null) return;
+  sequence += 1;
+  for (const item of shellSnapshot()) {
+    await Effect.runPromise(Queue.offer(shellSubscriber, item));
+  }
 }
 
 /** Answers every held asset URL request, as a server that still has the file. */

@@ -98,45 +98,70 @@ export function usePreviewSession(threadRef: ScopedThreadRef): void {
 
 const inactiveAtom = Atom.make(() => undefined);
 
+/** A Mira Bot conversation, which the space shows without a chat view of its own. */
+export function isAssistantConversation(threadId: string): boolean {
+  return threadId.startsWith("bot:") && !threadId.startsWith("bot:task:");
+}
+
 // Discover background tabs without listing every thread at startup. Keep each
 // sync while the thread has tabs so later events still arrive while chat is
 // absent, then release it so closed previews stop costing a list and a fan-out.
+function followOpenedThreads(
+  get: Atom.AtomContext,
+  environmentId: EnvironmentId,
+  eventsAtom: ReturnType<typeof previewEnvironment.events>,
+  shouldFollow: (threadId: string) => boolean,
+): void {
+  const releaseByThreadId = new Map<string, () => void>();
+  get.addFinalizer(() => {
+    for (const release of releaseByThreadId.values()) release();
+  });
+  get.subscribe(
+    eventsAtom,
+    (result) => {
+      if (!AsyncResult.isSuccess(result) || result.value.type === "closed") return;
+      const threadId = result.value.threadId;
+      if (!shouldFollow(threadId)) return;
+      if (releaseByThreadId.has(threadId)) return;
+      const threadRef = scopeThreadRef(environmentId, ThreadId.make(threadId));
+      const threadKey = scopedThreadKey(threadRef);
+      const unmount = get.registry.mount(previewSessionSyncAtom(threadKey));
+      // The opening event may not be applied yet, so wait until a tab has
+      // been seen. A pending local close can still be cancelled and restored.
+      let hadSessions = false;
+      const unwatch = get.registry.subscribe(
+        previewStateAtom(threadKey),
+        (state) => {
+          if (Object.keys(state.sessions).length > 0) hadSessions = true;
+          else if (hadSessions && state.suppressedTabIds.size === 0) release();
+        },
+        { immediate: true },
+      );
+      function release() {
+        unwatch();
+        unmount();
+        releaseByThreadId.delete(threadId);
+      }
+      releaseByThreadId.set(threadId, release);
+    },
+    { immediate: true },
+  );
+}
+
 const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) => {
   const eventsAtom = previewEnvironment.events({ environmentId, input: {} });
   return Atom.make((get) => {
-    const releaseByThreadId = new Map<string, () => void>();
-    get.addFinalizer(() => {
-      for (const release of releaseByThreadId.values()) release();
-    });
-    get.subscribe(
-      eventsAtom,
-      (result) => {
-        if (!AsyncResult.isSuccess(result) || result.value.type === "closed") return;
-        const threadId = result.value.threadId;
-        if (releaseByThreadId.has(threadId)) return;
-        const threadKey = scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(threadId)));
-        const unmount = get.registry.mount(previewSessionSyncAtom(threadKey));
-        // The opening event may not be applied yet, so wait until a tab has
-        // been seen. A pending local close can still be cancelled and restored.
-        let hadSessions = false;
-        const unwatch = get.registry.subscribe(
-          previewStateAtom(threadKey),
-          (state) => {
-            if (Object.keys(state.sessions).length > 0) hadSessions = true;
-            else if (hadSessions && state.suppressedTabIds.size === 0) release();
-          },
-          { immediate: true },
-        );
-        function release() {
-          unwatch();
-          unmount();
-          releaseByThreadId.delete(threadId);
-        }
-        releaseByThreadId.set(threadId, release);
-      },
-      { immediate: true },
-    );
+    followOpenedThreads(get, environmentId, eventsAtom, () => true);
   }).pipe(Atom.withLabel(`preview:desktop-hosted-sync:${environmentId}`));
+});
+
+// An assistant conversation has no chat view to mount its sync, so its browsers would
+// stay unknown until it was opened. The desktop host already follows every thread.
+const assistantPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) => {
+  const eventsAtom = previewEnvironment.events({ environmentId, input: {} });
+  return Atom.make((get) => {
+    followOpenedThreads(get, environmentId, eventsAtom, isAssistantConversation);
+  }).pipe(Atom.withLabel(`preview:assistant-sync:${environmentId}`));
 });
 
 export function useDesktopHostedPreviewSessions(environmentId: EnvironmentId | null): void {
@@ -144,5 +169,11 @@ export function useDesktopHostedPreviewSessions(environmentId: EnvironmentId | n
     isElectron && environmentId !== null
       ? desktopHostedPreviewSyncAtom(environmentId)
       : inactiveAtom,
+  );
+}
+
+export function useAssistantPreviewSessions(environmentId: EnvironmentId | null): void {
+  useAtomValue(
+    !isElectron && environmentId !== null ? assistantPreviewSyncAtom(environmentId) : inactiveAtom,
   );
 }
