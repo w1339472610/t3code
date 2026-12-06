@@ -3,7 +3,7 @@ import type { BotChoiceCard, BotMessage, BotWorkStep } from "@t3tools/contracts"
 /** Feishu caps serialized interactive card request bodies at 30 KB. */
 export const FEISHU_CARD_MAX_BYTES = 30 * 1024;
 /** Feishu v2 markdown cards allow at most 4 tables per card. */
-export const FEISHU_CARD_MAX_TABLES = 4;
+const FEISHU_CARD_MAX_TABLES = 4;
 /** A v1 card's `action` module holds at most 5 interactive components. */
 const FEISHU_ACTION_MAX_BUTTONS = 5;
 /** `update_multi` makes patches persist for everyone instead of only the person who clicked. */

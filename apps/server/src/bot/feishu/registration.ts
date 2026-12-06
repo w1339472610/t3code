@@ -2,10 +2,10 @@
 import type { BotFeishuService } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-export const FEISHU_ACCOUNTS_BASE_URL = "https://accounts.feishu.cn";
-export const LARK_ACCOUNTS_BASE_URL = "https://accounts.larksuite.com";
-export const FEISHU_OPEN_BASE_URL = "https://open.feishu.cn";
-export const LARK_OPEN_BASE_URL = "https://open.larksuite.com";
+const FEISHU_ACCOUNTS_BASE_URL = "https://accounts.feishu.cn";
+const LARK_ACCOUNTS_BASE_URL = "https://accounts.larksuite.com";
+const FEISHU_OPEN_BASE_URL = "https://open.feishu.cn";
+const LARK_OPEN_BASE_URL = "https://open.larksuite.com";
 
 export type FeishuHttpPostForm = (
   url: string,
@@ -73,7 +73,7 @@ export function buildVerificationUrl(service: BotFeishuService, userCode: string
   return url.toString();
 }
 
-export const defaultFeishuPostForm: FeishuHttpPostForm = async (url, form) => {
+const defaultFeishuPostForm: FeishuHttpPostForm = async (url, form) => {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },

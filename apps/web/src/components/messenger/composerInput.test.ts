@@ -31,7 +31,10 @@ describe("sortAttachmentFiles", () => {
   });
 
   it("leaves out a file past its size limit", () => {
-    const sorted = sortAttachmentFiles([pdf("大文件.pdf", PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)], limits);
+    const sorted = sortAttachmentFiles(
+      [pdf("大文件.pdf", PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)],
+      limits,
+    );
     expect(sorted.files).toEqual([]);
     expect(sorted.problem).toContain("大文件.pdf");
   });

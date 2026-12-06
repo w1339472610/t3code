@@ -1623,6 +1623,23 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
+    mcpOAuthStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:mcp-oauth-status",
+      tag: WS_METHODS.serverMcpOAuthStatus,
+      refreshTrigger: ({ environmentId }) => settingsValueAtom(environmentId),
+    }),
+    mcpOAuthStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-oauth-start",
+      tag: WS_METHODS.serverMcpOAuthStart,
+    }),
+    mcpOAuthComplete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-oauth-complete",
+      tag: WS_METHODS.serverMcpOAuthComplete,
+    }),
+    mcpOAuthSignOut: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-oauth-sign-out",
+      tag: WS_METHODS.serverMcpOAuthSignOut,
+    }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,

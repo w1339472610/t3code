@@ -95,7 +95,7 @@ export function getAppModalReturnHref() {
 }
 
 /** The pathname Settings or Usage opened over (without query or hash). */
-export function getAppModalReturnPathname(): string | null {
+function getAppModalReturnPathname(): string | null {
   if (appModalReturnHref === null) return null;
   return appModalReturnHref.split(/[?#]/, 1)[0] ?? null;
 }

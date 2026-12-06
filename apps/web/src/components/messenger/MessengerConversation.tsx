@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { isElectron } from "~/env";
+
 import { RoomFace, AssistantFace } from "./Faces";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import { MessageItem, Star } from "./MessageItem";
@@ -33,6 +35,7 @@ import {
   type MxSpace,
 } from "./messengerModel";
 import { togglePinMessage, useMessengerUiState } from "./messengerUiStore";
+import { Toggle } from "../ui/toggle";
 import type { BotSpaceConnection } from "./useBotSpace";
 
 /**
@@ -209,23 +212,22 @@ export function MessengerConversation(props: {
 
   return (
     <div className="mx-conv-main">
-      <header className="mx-head">
+      <header className={isElectron ? "mx-head drag-region" : "mx-head"}>
         <button
           type="button"
           className="mx-head-agent-btn"
           data-on={props.settingsOpen || undefined}
-          data-tip="点击展开 / 收起助手或频道设置"
+          data-tip={sub || "点击展开 / 收起助手或频道设置"}
           data-tip-pos="below"
           onClick={props.onToggleSettings}
         >
           {room.kind === "channel" ? (
-            <RoomFace size={24} room={room} assistants={space.assistants} />
+            <RoomFace size={28} room={room} assistants={space.assistants} />
           ) : (
-            <AssistantFace assistant={assistant} size={24} working={live !== undefined} />
+            <AssistantFace assistant={assistant} size={28} working={live !== undefined} />
           )}
           <span className="mx-head-name">{room.title}</span>
           {note !== null && <span className="mx-tag">演示</span>}
-          {sub ? <span className="mx-head-sub">{sub}</span> : null}
         </button>
 
         <div className="mx-head-actions">
@@ -413,9 +415,10 @@ export function MessengerConversation(props: {
           </div>
 
           {props.showRightPanelToggle && (
-            <button
-              type="button"
-              className="mx-icon-btn"
+            <Toggle
+              size="sm"
+              pressed={props.rightPanelOpen}
+              onPressedChange={props.onToggleRightPanel}
               aria-label="展开 / 收起右侧面板"
               data-right-panel-toggle=""
               data-tip={
@@ -424,11 +427,9 @@ export function MessengerConversation(props: {
                   : "展开 / 收起右侧面板"
               }
               data-tip-pos="below"
-              data-on={props.rightPanelOpen || undefined}
-              onClick={props.onToggleRightPanel}
             >
               <PanelRightIcon className="size-4" />
-            </button>
+            </Toggle>
           )}
         </div>
       </header>
@@ -473,10 +474,7 @@ export function MessengerConversation(props: {
           quoteRef.current = quote;
         }}
       />
-      <BotSelectionToolbar
-        viewport={scrollElement}
-        onQuote={(text) => quoteRef.current(text)}
-      />
+      <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
     </div>
   );
 }

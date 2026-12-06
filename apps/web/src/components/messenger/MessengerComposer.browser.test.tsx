@@ -91,7 +91,11 @@ const actions = (send: MxActions["send"]): MxActions => ({
   openSession: vi.fn(),
 });
 
-async function mount(room: MxRoom, send: MxActions["send"] = vi.fn()) {
+async function mount(
+  room: MxRoom,
+  send: MxActions["send"] = vi.fn(),
+  onQuoteRef?: (quote: (text: string) => boolean) => void,
+) {
   const screen = await render(
     <div className="mx-root">
       <MessengerComposer
@@ -100,6 +104,7 @@ async function mount(room: MxRoom, send: MxActions["send"] = vi.fn()) {
         sessions={sessions}
         actions={actions(send)}
         userName="你"
+        {...(onQuoteRef === undefined ? {} : { onQuoteRef })}
       />
     </div>,
     { router: "/" },
@@ -236,6 +241,36 @@ it("sends what was typed when nothing matches", async () => {
   await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
   expect(send).toHaveBeenCalledExactlyOnceWith(channel.id, "@没有这个名字", undefined, undefined);
   await expect.element(input).toHaveValue("");
+});
+
+it("stages a quoted selection as a chip, edits it, and sends it ahead of the words", async () => {
+  const send = vi.fn();
+  let quote: ((text: string) => boolean) | undefined;
+  const { screen, input } = await mount(channel, send, (registered) => {
+    quote = registered;
+  });
+
+  quote!("引用第一段话");
+  await expect.element(screen.getByText("引用第一段话")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "编辑引用" }));
+  const editor = screen.getByRole("textbox", { name: "编辑引用内容" });
+  await userEvent.clear(editor);
+  await userEvent.type(editor, "改成引用第二段话");
+  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  await expect.element(screen.getByText("改成引用第二段话")).toBeVisible();
+  await userEvent.keyboard("帮我看看");
+  await userEvent.keyboard("{Enter}");
+
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    channel.id,
+    "改成引用第二段话\n\n帮我看看",
+    undefined,
+    undefined,
+  );
+  await expect.element(input).toHaveValue("");
+  await expect.element(screen.getByText("改成引用第二段话")).not.toBeInTheDocument();
 });
 
 it("shows a single attachment entry point", async () => {

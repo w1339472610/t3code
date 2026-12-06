@@ -69,6 +69,27 @@ export const ProviderMcpSignInCompleteResult = Schema.Struct({
 });
 export type ProviderMcpSignInCompleteResult = typeof ProviderMcpSignInCompleteResult.Type;
 
+export const ServerMcpOAuthStatusResult = Schema.Struct({
+  signedInServers: Schema.Array(Schema.String),
+});
+export type ServerMcpOAuthStatusResult = typeof ServerMcpOAuthStatusResult.Type;
+
+export const ServerMcpOAuthStartInput = Schema.Struct({
+  server: McpServerName,
+});
+export type ServerMcpOAuthStartInput = typeof ServerMcpOAuthStartInput.Type;
+
+export const ServerMcpOAuthCompleteInput = Schema.Struct({
+  server: McpServerName,
+  callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+});
+export type ServerMcpOAuthCompleteInput = typeof ServerMcpOAuthCompleteInput.Type;
+
+export const ServerMcpOAuthSignOutInput = Schema.Struct({
+  server: McpServerName,
+});
+export type ServerMcpOAuthSignOutInput = typeof ServerMcpOAuthSignOutInput.Type;
+
 /** Safe to show: never carries the callback URL, codes or tokens. */
 export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignInError>()(
   "ProviderMcpSignInError",

@@ -5,7 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { PaperclipIcon, XIcon } from "lucide-react";
+import { PencilIcon, PaperclipIcon, QuoteIcon, XIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
@@ -40,11 +40,7 @@ import { cn } from "~/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
-import {
-  prepareImages,
-  sortAttachmentFiles,
-  toFileAttachment,
-} from "./composerInput";
+import { prepareImages, sortAttachmentFiles, toFileAttachment } from "./composerInput";
 import { MentionPicker } from "./MentionPicker";
 import { useFlash } from "./messengerContext";
 import {
@@ -76,6 +72,22 @@ import {
 /** Keys that move the caret away from the `@` someone was typing. */
 const CARET_KEYS = new Set(["Home", "End"]);
 const FILE_REF_INSERT_PATTERN = /^@文件\[([^\]\n]+)\]\s*$/;
+
+type StagedQuote = { readonly id: string; readonly text: string };
+
+const QUOTE_LABEL_LENGTH = 64;
+
+function quoteLabel(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= QUOTE_LABEL_LENGTH) return flat;
+  let end = QUOTE_LABEL_LENGTH;
+  const previous = flat.charCodeAt(end - 1);
+  const next = flat.charCodeAt(end);
+  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+    end -= 1;
+  }
+  return `${flat.slice(0, end)}…`;
+}
 
 function fileRefName(filePath: string): string {
   const normalized = filePath.replace(/[/\\]+$/, "");
@@ -140,6 +152,9 @@ export function MessengerComposer(props: {
   const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [fileRefs, setFileRefs] = useState<ReadonlyArray<{ path: string; name: string }>>([]);
+  const [stagedQuotes, setStagedQuotes] = useState<ReadonlyArray<StagedQuote>>([]);
+  const [editingQuote, setEditingQuote] = useState<{ id: string; text: string } | null>(null);
+  const quoteIdRef = useRef(0);
   const field = useRef<HTMLTextAreaElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
   const composerHandleRef = useComposerHandleContext();
@@ -303,6 +318,39 @@ export function MessengerComposer(props: {
   });
   const hasPendingStable = useStableCallback(() => staged.length > 0);
 
+  const addQuoteStable = useStableCallback((quote: string) => {
+    const trimmed = quote.trim();
+    if (trimmed.length === 0) return false;
+    quoteIdRef.current += 1;
+    setStagedQuotes((current) => [
+      ...current,
+      { id: `quote-${quoteIdRef.current}`, text: trimmed },
+    ]);
+    setEditingQuote(null);
+    requestAnimationFrame(() => {
+      field.current?.focus();
+    });
+    return true;
+  });
+
+  const saveQuoteEdit = () => {
+    if (editingQuote === null) return;
+    const trimmed = editingQuote.text.trim();
+    if (trimmed.length === 0) {
+      setStagedQuotes((current) => current.filter((quote) => quote.id !== editingQuote.id));
+    } else {
+      setStagedQuotes((current) =>
+        current.map((quote) =>
+          quote.id === editingQuote.id ? { ...quote, text: trimmed } : quote,
+        ),
+      );
+    }
+    setEditingQuote(null);
+    requestAnimationFrame(() => {
+      field.current?.focus();
+    });
+  };
+
   const focusAtEndStable = useStableCallback(() => {
     const el = field.current;
     if (!el) return;
@@ -359,7 +407,7 @@ export function MessengerComposer(props: {
     hasPendingAttachments: hasPendingStable,
     insertTextAtEnd: insertTextAtEndStable,
     pasteTextAtEnd: () => false,
-    citeAssistantText: () => false,
+    citeAssistantText: (citation) => addQuoteStable(citation.text),
     replyToResponse: () => false,
     openModelPicker: () => {},
     stepReasoningEffort: () => {},
@@ -396,8 +444,8 @@ export function MessengerComposer(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed quote callback before a text-selection action can read it
   useEffect(() => {
-    onQuoteRef?.((quote) => insertTextAtEndStable(quote, { ensureLeadingBoundary: true }));
-  }, [insertTextAtEndStable, onQuoteRef]);
+    onQuoteRef?.(addQuoteStable);
+  }, [addQuoteStable, onQuoteRef]);
 
   const choose = (index: number) => {
     const item = rows[index];
@@ -426,14 +474,24 @@ export function MessengerComposer(props: {
       return;
     }
     const trimmed = text.trim();
-    if (trimmed === "" && staged.length === 0 && fileRefs.length === 0) return;
+    if (
+      trimmed === "" &&
+      staged.length === 0 &&
+      fileRefs.length === 0 &&
+      stagedQuotes.length === 0
+    ) {
+      return;
+    }
+    const quotes = stagedQuotes.map((quote) => quote.text.trim()).join("\n\n");
     const refsPrefix = fileRefs.map((ref) => `@文件[${ref.path}]`).join(" ");
+    const quoted =
+      quotes.length === 0 ? trimmed : trimmed.length === 0 ? quotes : `${quotes}\n\n${trimmed}`;
     const body =
       refsPrefix.length === 0
-        ? trimmed
-        : trimmed.length === 0
+        ? quoted
+        : quoted.length === 0
           ? refsPrefix
-          : `${refsPrefix} ${trimmed}`;
+          : `${refsPrefix} ${quoted}`;
     setMention(null);
     let carried: ReadonlyArray<MxOutgoingAttachment>;
     if (environmentId !== null) {
@@ -455,17 +513,13 @@ export function MessengerComposer(props: {
       }));
     }
     setSending(true);
-    let failure: string | null;
-    try {
-      failure = (await actions.send(
-        room.id,
-        body,
-        props.thread,
-        carried.length > 0 ? carried : undefined,
+    const failure =
+      (await Promise.resolve(
+        actions.send(room.id, body, props.thread, carried.length > 0 ? carried : undefined),
+      ).catch((error: unknown) =>
+        error instanceof Error ? error.message : "发送失败，请稍后再试。",
       )) ?? null;
-    } finally {
-      setSending(false);
-    }
+    setSending(false);
     if (failure !== null) {
       flash(failure);
       return;
@@ -474,6 +528,8 @@ export function MessengerComposer(props: {
     setImages([]);
     setFiles([]);
     setFileRefs([]);
+    setStagedQuotes([]);
+    setEditingQuote(null);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -534,7 +590,8 @@ export function MessengerComposer(props: {
     (speech.blocksSubmission ||
       text.trim() !== "" ||
       staged.length > 0 ||
-      fileRefs.length > 0);
+      fileRefs.length > 0 ||
+      stagedQuotes.length > 0);
 
   return (
     <div className="mx-composer-tray">
@@ -562,6 +619,65 @@ export function MessengerComposer(props: {
           </button>
         </div>
       )}
+      {stagedQuotes.length > 0 && (
+        <div className="mx-quotes">
+          {stagedQuotes.map((quote) =>
+            editingQuote !== null && editingQuote.id === quote.id ? (
+              <div key={quote.id} className="mx-quote-edit">
+                <textarea
+                  autoFocus
+                  rows={2}
+                  aria-label="编辑引用内容"
+                  value={editingQuote.text}
+                  onChange={(event) =>
+                    setEditingQuote({ id: quote.id, text: event.currentTarget.value })
+                  }
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      saveQuoteEdit();
+                    }
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      setEditingQuote(null);
+                    }
+                  }}
+                />
+                <div className="mx-quote-edit-actions">
+                  <button type="button" onClick={() => setEditingQuote(null)}>
+                    取消
+                  </button>
+                  <button type="button" className="mx-quote-edit-save" onClick={saveQuoteEdit}>
+                    保存
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div key={quote.id} className="mx-quote-chip">
+                <QuoteIcon aria-hidden="true" />
+                <span className="mx-quote-chip-label">{quoteLabel(quote.text)}</span>
+                <button
+                  type="button"
+                  aria-label="编辑引用"
+                  onClick={() => setEditingQuote({ id: quote.id, text: quote.text })}
+                >
+                  <PencilIcon />
+                </button>
+                <button
+                  type="button"
+                  aria-label="移除引用"
+                  onClick={() =>
+                    setStagedQuotes((current) => current.filter((item) => item.id !== quote.id))
+                  }
+                >
+                  <XIcon />
+                </button>
+              </div>
+            ),
+          )}
+        </div>
+      )}
       <ComposerSurface.Shell className="max-w-none">
         <ComposerSurface.Host>
           <div className="mx-composer">
@@ -586,9 +702,7 @@ export function MessengerComposer(props: {
                       className="mx-file-ref-remove"
                       aria-label={`移除引用 ${ref.name}`}
                       onClick={() =>
-                        setFileRefs((current) =>
-                          current.filter((entry) => entry.path !== ref.path),
-                        )
+                        setFileRefs((current) => current.filter((entry) => entry.path !== ref.path))
                       }
                     >
                       <XIcon />

@@ -84,6 +84,30 @@ const ChatTellTaskTool = Tool.make("chat_tell_task", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideChannelSpace);
 
+const ChatStopTool = Tool.make("chat_stop", {
+  ...shared,
+  description:
+    "Stop a running or queued task by its id. The session is interrupted and the task shows as stopped. `task`: the id from `chat_start_task` or `chat_tasks`.",
+  parameters: Schema.Struct({ task: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Stop a task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
+const ChatRetryTool = Tool.make("chat_retry", {
+  ...shared,
+  description:
+    "Retry a failed or stopped task by its id. A fresh session run starts on the same topic. `task`: the id from `chat_start_task` or `chat_tasks`.",
+  parameters: Schema.Struct({ task: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Retry a task")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
 const ChatTasksTool = Tool.make("chat_tasks", {
   ...shared,
   description:
@@ -261,12 +285,26 @@ const ChatDeleteAssistantTool = Tool.make("chat_delete_assistant", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, insideChannelSpace);
 
+const ChatCreateChannelTool = Tool.make("chat_create_channel", {
+  ...shared,
+  description:
+    "Create a shared channel in this assistant space for ongoing discussion. This is not a T3 thread, task session or worktree; use `chat_start_task` for work. Reusing an existing channel name returns that channel instead of creating a duplicate.",
+  parameters: Schema.Struct({ name: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Create a space channel")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideChannelSpace);
+
 export const ChatToolkit = Toolkit.make(
   ChatReplyTool,
   ChatCardTool,
   ChatSearchTool,
   ChatStartTaskTool,
   ChatTellTaskTool,
+  ChatStopTool,
+  ChatRetryTool,
   ChatTasksTool,
   ChatHistoryTool,
   TaskWrapTool,
@@ -277,4 +315,5 @@ export const ChatToolkit = Toolkit.make(
   ChatAssistantsTool,
   ChatSaveAssistantTool,
   ChatDeleteAssistantTool,
+  ChatCreateChannelTool,
 );

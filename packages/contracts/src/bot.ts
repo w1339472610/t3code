@@ -18,10 +18,33 @@ export const BotModelSelection = Schema.Struct({
 });
 export type BotModelSelection = typeof BotModelSelection.Type;
 
+export const BotAvatarShape = Schema.Literals([
+  "blob",
+  "squircle",
+  "capsule",
+  "orb",
+  "pillow",
+  "cat",
+  "ghost",
+  "bot",
+  "star",
+  "clover",
+]);
+export type BotAvatarShape = typeof BotAvatarShape.Type;
+
+export const BotAvatarEyes = Schema.Literals(["dots", "happy", "starry", "cool", "wink", "sleepy"]);
+export type BotAvatarEyes = typeof BotAvatarEyes.Type;
+
 export const BotAssistant = Schema.Struct({
   id: BotAssistantId,
   name: TrimmedNonEmptyString,
   tagline: Schema.String,
+  /** Optional custom avatar colour (hex), silhouette, eyes, emoji, or resized data URL image. */
+  avatarInk: Schema.optionalKey(Schema.String),
+  avatarShape: Schema.optionalKey(BotAvatarShape),
+  avatarEyes: Schema.optionalKey(BotAvatarEyes),
+  avatarEmoji: Schema.optionalKey(Schema.String),
+  avatarImage: Schema.optionalKey(Schema.String),
   /** Who it is and how it works: given to it on every turn. */
   job: Schema.String,
   /** Default ways of working (做法); this turn's ask wins over them. */
@@ -32,6 +55,8 @@ export const BotAssistant = Schema.Struct({
   needs: Schema.optionalKey(Schema.String),
   /** Optional allowlist of assistant ids this one may hand work to. */
   allowCall: Schema.optionalKey(Schema.Array(BotAssistantId)),
+  /** MCP server names explicitly hidden from this assistant's threads. */
+  disabledMcpServers: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** Max concurrent tasks this assistant runs before queuing new ones (default 2). */
   maxConcurrency: Schema.optionalKey(Schema.Number),
   canDispatch: Schema.Boolean,

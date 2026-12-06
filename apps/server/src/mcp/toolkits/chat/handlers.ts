@@ -47,6 +47,12 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
   chat_tell_task: speaks((threadId, { task, text }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.tellTask(threadId, task, text)),
   ),
+  chat_stop: speaks((threadId, { task }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.stopTask(threadId, task)),
+  ),
+  chat_retry: speaks((threadId, { task }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.retryTask(threadId, task)),
+  ),
   chat_tasks: speaks((threadId) => Effect.flatMap(Bot.Bot, (bot) => bot.tasksText(threadId))),
   chat_history: speaks((threadId, { channel, limit }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.historyText(threadId, channel, limit)),
@@ -92,5 +98,8 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
   ),
   chat_delete_assistant: speaks((threadId, { id }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.deleteAssistantFromThread(threadId, id)),
+  ),
+  chat_create_channel: speaks((threadId, { name }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.createChannelFromThread(threadId, name)),
   ),
 });

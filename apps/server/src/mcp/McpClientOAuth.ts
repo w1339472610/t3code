@@ -257,6 +257,7 @@ export class McpClientOAuth extends Context.Service<
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
+    readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void>;
   }
 >()("t3/mcp/McpClientOAuth") {}
 
@@ -746,7 +747,12 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken });
+  const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
+    pending.delete(server.name);
+    yield* forget(server);
+  });
+
+  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make).pipe(Layer.provide(FetchHttpClient.layer));

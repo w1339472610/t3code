@@ -2787,6 +2787,10 @@ export const layerWsRpc = (
         [WS_METHODS.mcpAppsReadResource]: (input) => mcpAppRequests.readResource(input),
         [WS_METHODS.providerMcpSignInStart]: (input) => mcpSignIn.start(input),
         [WS_METHODS.providerMcpSignInComplete]: (input) => mcpSignIn.complete(input),
+        [WS_METHODS.serverMcpOAuthStatus]: () => mcpSignIn.serverOAuthStatus,
+        [WS_METHODS.serverMcpOAuthStart]: (input) => mcpSignIn.serverOAuthStart(input),
+        [WS_METHODS.serverMcpOAuthComplete]: (input) => mcpSignIn.serverOAuthComplete(input),
+        [WS_METHODS.serverMcpOAuthSignOut]: (input) => mcpSignIn.serverOAuthSignOut(input),
         [WS_METHODS.providerUploadFeedback]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(

@@ -169,7 +169,7 @@ function updatePersisted(updater: (prev: MessengerUiPersisted) => MessengerUiPer
   emit();
 }
 
-export function subscribeMessengerUi(listener: () => void): () => void {
+function subscribeMessengerUi(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

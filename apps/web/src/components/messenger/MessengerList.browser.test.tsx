@@ -91,7 +91,7 @@ it("keeps collapsing and pinning a room independent", async () => {
   );
 
   await expect.element(screen.getByRole("button", { name: room.title })).toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "完成并收起" })).toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "收尾会话" })).toBeInTheDocument();
 
   const row = screen.container.querySelector(".mx-v2-row");
   expect(row).toBeInstanceOf(HTMLElement);
@@ -106,7 +106,7 @@ it("keeps collapsing and pinning a room independent", async () => {
   expect(tile).toBeInstanceOf(HTMLElement);
   tile!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   await userEvent.click(page.getByRole("menu").getByRole("button", { name: "重新打开" }));
-  await expect.element(screen.getByRole("button", { name: "完成并收起" })).toBeInTheDocument();
+  await expect.element(screen.getByRole("button", { name: "收尾会话" })).toBeInTheDocument();
 
   solveRoom(room.id);
   togglePinRoom(room.id);

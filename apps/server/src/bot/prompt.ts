@@ -140,6 +140,9 @@ export function persona(input: {
         `- ${doer.name}（id: ${doer.id}）：${doer.tagline}${doer.workspaceRoot ? `；工作目录 ${doer.workspaceRoot}` : ""}`,
       );
     }
+    lines.push(
+      "- 要新建公共频道时用 `chat_create_channel`；频道不是任务会话，派活仍用 `chat_start_task`。",
+    );
     if (doers.length === 0) {
       lines.push("- （还没有别的助手，可请用户在「助手设置」里新建）");
     }

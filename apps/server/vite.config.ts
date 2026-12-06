@@ -74,6 +74,15 @@ const packExecutableTargets = packExecutableTarget
     ]
   : undefined;
 
+// @larksuiteoapi/node-sdk's CJS entry assumes __dirname; bundled ESM does not define it.
+const replaceNodeSdkCommonJsDirname = {
+  name: "t3code:lark-node-sdk-esm-dirname",
+  transform(code: string, id: string) {
+    if (!id.replaceAll("\\", "/").includes("/node_modules/@larksuiteoapi/node-sdk/")) return;
+    return code.replaceAll("__dirname", "import.meta.dirname");
+  },
+};
+
 // The root config's `projects` route repo-root runs to package configs,
 // including this one. Inheriting them would make this config a container.
 const { projects: _rootTestProjects, ...baseTestConfig } = baseConfig.test ?? {};
@@ -110,6 +119,7 @@ export default mergeConfig(
             };
           },
         },
+        replaceNodeSdkCommonJsDirname,
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
       entry: packBootstrap

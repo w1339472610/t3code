@@ -51,7 +51,7 @@ function adaptTask(task: BotTask, now: number): MxTask {
 /** Projects the server's `BotSnapshot` into the `MxSpace` shape the messenger UI renders. */
 export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
   const assistants: MxAssistant[] = snapshot.assistants.map((assistant) => {
-    const look = botLook(assistant.id);
+    const look = botLook(assistant.id, assistant.avatarInk, assistant.avatarShape);
     return {
       id: assistant.id,
       name: assistant.name,
@@ -59,6 +59,10 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       canDispatch: assistant.canDispatch,
       ink: look.ink,
       shape: look.shape,
+      ...(assistant.avatarShape !== undefined ? { avatarShape: assistant.avatarShape } : {}),
+      ...(assistant.avatarEyes !== undefined ? { avatarEyes: assistant.avatarEyes } : {}),
+      ...(assistant.avatarEmoji !== undefined ? { avatarEmoji: assistant.avatarEmoji } : {}),
+      ...(assistant.avatarImage !== undefined ? { avatarImage: assistant.avatarImage } : {}),
     };
   });
 

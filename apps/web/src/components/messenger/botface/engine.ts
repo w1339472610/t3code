@@ -161,7 +161,6 @@ const SHAPES = {
   star: shape(sample((th) => 0.86 + 0.14 * Math.cos(5 * (th - UP)))),
 } satisfies Record<string, Shape>;
 export type ShapeName = keyof typeof SHAPES;
-export const SHAPE_NAMES = Object.keys(SHAPES) as ShapeName[];
 
 // ---------- faces (eye shapes) ----------
 
@@ -738,7 +737,7 @@ export interface BotOptions {
   state?: BotState;
 }
 
-export class BotInstance {
+class BotInstance {
   visible = true;
   private body: SVGPathElement;
   private deco: SVGPathElement;

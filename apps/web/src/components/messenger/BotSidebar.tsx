@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import { getAppModalReturnSearchStr, isAppModalPage } from "../sidebar/mainAppLocation";
 import { SidebarChromeFooter, SidebarChromeHeader } from "../sidebar/SidebarChrome";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
+import { CONNECTED_APPS_CATALOG } from "./connectedAppsCatalog";
+import { type BotAppAccessMap, ConnectedAppsDialog } from "./ConnectedAppsDialog";
 import { MessengerList } from "./MessengerList";
+import { useConnectedApps } from "./useConnectedApps";
 import { useNow } from "./messengerHooks";
 import { ME, type MxRoom, type MxSpace } from "./messengerModel";
 import {
@@ -52,7 +55,10 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
   const isMock = parsed.mock === "1";
 
   const botSpace = useBotSpace(!isMock);
+  const connectedApps = useConnectedApps(isMock);
   const ui = useMessengerUiState();
+  const [appsOpen, setAppsOpen] = useState(false);
+  const [mockBotAppAccess, setMockBotAppAccess] = useState<BotAppAccessMap>({});
 
   const liveTicking = isMock
     ? ui.mockSpace.messages.some((message) => message.state === "working")
@@ -268,6 +274,59 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
     showUndoToast("频道暂不支持删除");
   };
 
+  const previewPillApps = (
+    connectedApps.connectedCatalogIds.length > 0
+      ? connectedApps.connectedCatalogIds
+      : ["notion", "composio", "fastmail"]
+  )
+    .map((id) => CONNECTED_APPS_CATALOG.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined)
+    .slice(0, 3);
+
+  const allAppIds = [
+    ...connectedApps.connectedCatalogIds,
+    ...connectedApps.customServers.map((server) => server.id),
+  ];
+
+  const liveBotAppAccess: BotAppAccessMap =
+    !isMock && botSpace.snapshot !== null
+      ? Object.fromEntries(
+          allAppIds.map((appId) => {
+            const assistants = botSpace.snapshot!.assistants;
+            const allowed = assistants
+              .filter((assistant) => !(assistant.disabledMcpServers ?? []).includes(appId))
+              .map((assistant) => assistant.id);
+            return [appId, allowed.length === assistants.length ? "all" : allowed] as const;
+          }),
+        )
+      : mockBotAppAccess;
+
+  const handleChangeBotAccess = (appId: string, access: "all" | ReadonlyArray<string>) => {
+    if (isMock || botSpace.snapshot === null) {
+      setMockBotAppAccess((current) => ({ ...current, [appId]: access }));
+      return;
+    }
+    const allowedSet = access === "all" ? null : new Set(access);
+    for (const assistant of botSpace.snapshot.assistants) {
+      const currentDisabled = assistant.disabledMcpServers ?? [];
+      const shouldDisable = allowedSet !== null && !allowedSet.has(assistant.id);
+      const isDisabled = currentDisabled.includes(appId);
+      if (shouldDisable === isDisabled) continue;
+      const nextDisabled = shouldDisable
+        ? [...currentDisabled, appId]
+        : currentDisabled.filter((id) => id !== appId);
+      const { disabledMcpServers: _prev, ...rest } = assistant;
+      void botSpace
+        .command({
+          type: "saveAssistant",
+          assistant: nextDisabled.length > 0 ? { ...rest, disabledMcpServers: nextDisabled } : rest,
+        })
+        .then((err) => {
+          if (err !== null) showUndoToast(`更新权限失败：${err}`);
+        });
+    }
+  };
+
   return (
     <div className="mx-bot-sidebar flex min-h-0 flex-1 flex-col">
       <SidebarChromeHeader isElectron={props.isElectron} />
@@ -289,7 +348,31 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
           onDeleteRoom={handleDeleteRoom}
         />
       )}
+      <div className="mx-apps-launcher-wrap">
+        <button type="button" className="mx-apps-launcher" onClick={() => setAppsOpen(true)}>
+          <span className="mx-apps-launcher-label">连接应用</span>
+          <span className="mx-apps-launcher-icons" aria-hidden="true">
+            {previewPillApps.map((app) => (
+              <span
+                key={app.id}
+                className="mx-apps-launcher-dot"
+                style={{ background: app.badgeBg, color: app.badgeFg }}
+              >
+                {app.glyph}
+              </span>
+            ))}
+          </span>
+        </button>
+      </div>
       <SidebarChromeFooter />
+      <ConnectedAppsDialog
+        open={appsOpen}
+        onClose={() => setAppsOpen(false)}
+        assistants={space?.assistants ?? []}
+        controller={connectedApps}
+        botAccess={liveBotAppAccess}
+        onChangeBotAccess={handleChangeBotAccess}
+      />
       {ui.undoToast !== null && (
         <div className="mx-undo-toast" key={ui.undoToast.at} role="status">
           <span>{ui.undoToast.text}</span>

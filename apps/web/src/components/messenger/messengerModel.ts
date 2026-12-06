@@ -1,6 +1,10 @@
-import type { ChatAttachment, ChatImageAttachment } from "@t3tools/contracts";
+import type {
+  BotAvatarEyes,
+  BotAvatarShape,
+  ChatAttachment,
+  ChatImageAttachment,
+} from "@t3tools/contracts";
 import { isImageAttachment } from "~/types";
-
 
 /**
  * What the messenger shows: rooms (a private chat with an assistant, or a channel), the
@@ -29,6 +33,10 @@ export interface MxAssistant {
   /** The colour it is drawn in. */
   ink: string;
   shape: MxShape;
+  avatarShape?: BotAvatarShape | undefined;
+  avatarEyes?: BotAvatarEyes | undefined;
+  avatarEmoji?: string | undefined;
+  avatarImage?: string | undefined;
 }
 
 export interface MxRoom {
@@ -212,9 +220,10 @@ export const ME = "me";
 export const HOST = "host";
 
 /** What a message shows as pictures and what as file chips. */
-export function splitAttachments(
-  attachments: ReadonlyArray<MxOutgoingAttachment>,
-): { pictures: MxPicture[]; files: MxFile[] } {
+export function splitAttachments(attachments: ReadonlyArray<MxOutgoingAttachment>): {
+  pictures: MxPicture[];
+  files: MxFile[];
+} {
   const pictures: MxPicture[] = [];
   const files: MxFile[] = [];
   for (const { attachment, previewUrl } of attachments) {

@@ -12,18 +12,32 @@ import { Button } from "../ui/button";
 
 const MAX_QUOTE_LENGTH = 2_000;
 
+/** Chromium's multi-click selections can end on an ancestor of the message list, so
+ * only the part of the selection inside the viewport is quotable. */
+function clampRangeToViewport(range: Range, viewport: HTMLElement): Range {
+  const view = viewport.ownerDocument;
+  const bounds = view.createRange();
+  bounds.selectNodeContents(viewport);
+  const clamped = range.cloneRange();
+  if (bounds.compareBoundaryPoints(Range.START_TO_START, clamped) > 0) {
+    clamped.setStart(bounds.startContainer, bounds.startOffset);
+  }
+  if (bounds.compareBoundaryPoints(Range.END_TO_END, clamped) < 0) {
+    clamped.setEnd(bounds.endContainer, bounds.endOffset);
+  }
+  return clamped;
+}
+
 /**
- * The Bot page draws messages directly instead of through the shared assistant
- * timeline, so its selections get this lighter toolbar that quotes plain text.
+ * The Bot page draws messages directly instead of through the shared assistant timeline,
+ * so its selections get this lighter toolbar that quotes plain text.
  */
 export function BotSelectionToolbar({
   viewport,
   onQuote,
-  onDismiss,
 }: {
   viewport: HTMLElement | null;
   onQuote: (text: string) => boolean;
-  onDismiss?: () => void;
 }) {
   const [selection, setSelection] = useState<{
     text: string;
@@ -32,6 +46,7 @@ export function BotSelectionToolbar({
   } | null>(null);
   const toolbarRef = useRef<HTMLButtonElement>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the toolbar DOM node and clamps its position inside the window before paint
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
@@ -40,56 +55,42 @@ export function BotSelectionToolbar({
     toolbar.style.top = `${Math.max(8, Math.min(selection.position.y, window.innerHeight - rect.height - 8))}px`;
   }, [selection]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track text selections inside the viewport
   useEffect(() => {
     if (!viewport) return;
-    const clear = () => {
-      setSelection(null);
-      onDismiss?.();
-    };
+    const clear = () => setSelection(null);
     const update = (pointer: SelectionActionPoint | null) => {
-      const nativeSelection = viewport.ownerDocument.getSelection();
-      console.log("[debug] enter", pointer, nativeSelection?.rangeCount);
+      const document = viewport.ownerDocument;
+      const nativeSelection = document.getSelection();
       if (!nativeSelection || nativeSelection.rangeCount === 0 || nativeSelection.isCollapsed) {
-        console.log("[debug] clear collapsed");
         clear();
         return;
       }
-      const range = nativeSelection.getRangeAt(0);
-      const container = range.commonAncestorContainer;
-      const element =
-        container.nodeType === Node.ELEMENT_NODE ? (container as Element) : container.parentElement;
-      console.log("[debug] common is viewport", element === viewport, viewport.isConnected);
-      console.log(
-        "[debug] same doc:",
-        element?.ownerDocument === viewport.ownerDocument,
-        element?.getAttribute("style"),
-        viewport.getAttribute("style"),
-      );
-      if (!element || !viewport.contains(element)) {
-        console.log("[debug] clear outside");
+      const source = nativeSelection.getRangeAt(0);
+      if (!viewport.contains(source.startContainer) && !viewport.contains(source.endContainer)) {
+        clear();
+        return;
+      }
+      const range = clampRangeToViewport(source, viewport);
+      if (range.collapsed) {
         clear();
         return;
       }
       const viewportRect = viewport.getBoundingClientRect();
       const rects = Array.from(range.getClientRects());
       const last = rects.at(-1) ?? null;
-      const rect = range.getBoundingClientRect();
-      if (
-        rects.length === 0 ||
-        !rects.some((line) => isSelectionRectVisible(line, [viewportRect])) ||
-        last === null
-      ) {
-        console.log("[debug] clear rects");
+      if (!last || !rects.some((line) => isSelectionRectVisible(line, [viewportRect]))) {
         clear();
         return;
       }
-      const text = nativeSelection.toString().replace(/[ \t]+\n/g, "\n").trim();
+      const text = range
+        .toString()
+        .replace(/[ \t]+\n/g, "\n")
+        .trim();
       if (text.length === 0) {
-        console.log("[debug] clear text");
         clear();
         return;
       }
-      const tooLong = text.length > MAX_QUOTE_LENGTH;
       const pointerOnText =
         pointer !== null &&
         rects.some(
@@ -99,10 +100,9 @@ export function BotSelectionToolbar({
             pointer.y >= line.top - 8 &&
             pointer.y <= line.bottom + 8,
         );
-      console.log("[debug] show");
       setSelection({
         text,
-        tooLong,
+        tooLong: text.length > MAX_QUOTE_LENGTH,
         position: resolveSelectionActionPosition({
           bounds: viewportRect,
           selectionRect: last,
@@ -116,10 +116,7 @@ export function BotSelectionToolbar({
       getActionElement: () => toolbarRef.current,
       restoreAfterScroll: true,
       immediateMultiClick: true,
-      onSelection: (pointer) => {
-        console.log("[debug] observed selection", pointer);
-        update(pointer);
-      },
+      onSelection: update,
       onDismiss: clear,
     });
     document.addEventListener("selectionchange", actions.selectionChanged);
@@ -127,13 +124,11 @@ export function BotSelectionToolbar({
       document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
     };
-  }, [onDismiss, viewport]);
+  }, [viewport]);
 
-  if (!selection) return null;
+  if (!selection || !viewport) return null;
   const { tooLong } = selection;
-  const dismiss = () => {
-    setSelection(null);
-  };
+  const dismiss = () => setSelection(null);
   const quote = () => {
     if (tooLong || !onQuote(selection.text)) return;
     viewport?.ownerDocument.getSelection()?.removeAllRanges();
@@ -148,7 +143,7 @@ export function BotSelectionToolbar({
       disabled={tooLong}
       title={tooLong ? "划线内容过长" : undefined}
       aria-label={tooLong ? "划线内容过长" : "引用划线内容"}
-      className="mx-quote-select fixed z-50"
+      className="fixed z-50 max-w-[calc(100vw-1rem)]"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
       onClick={quote}

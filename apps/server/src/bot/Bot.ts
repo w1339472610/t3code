@@ -25,6 +25,7 @@ import {
   RuntimeRequestId,
   type ServerProvider,
   ThreadId,
+  type ThreadToolOverrides,
 } from "@t3tools/contracts";
 import { botRefKey, findBotRefs } from "@t3tools/shared/botMentions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -334,6 +335,12 @@ export function turnOutcome(items: ReadonlyArray<OrchestrationV2TurnItem>) {
   };
 }
 
+function assistantToolOverrides(assistant: BotAssistant): ThreadToolOverrides | undefined {
+  const disabled = assistant.disabledMcpServers;
+  if (disabled === undefined || disabled.length === 0) return undefined;
+  return { mcpServers: Object.fromEntries(disabled.map((name) => [name, false])) };
+}
+
 function supportedMode(
   requested: BotAssistant["runtimeMode"],
   provider: ServerProvider | undefined,
@@ -389,6 +396,8 @@ export class Bot extends Context.Service<
       task: string,
       text: string,
     ) => Effect.Effect<string, BotError>;
+    readonly stopTask: (threadId: string, taskId: string) => Effect.Effect<string, BotError>;
+    readonly retryTask: (threadId: string, taskId: string) => Effect.Effect<string, BotError>;
     readonly tasksText: (threadId: string) => Effect.Effect<string, BotError>;
     readonly historyText: (
       threadId: string,
@@ -417,6 +426,10 @@ export class Bot extends Context.Service<
     readonly deleteAssistantFromThread: (
       threadId: string,
       id: string,
+    ) => Effect.Effect<string, BotError>;
+    readonly createChannelFromThread: (
+      threadId: string,
+      name: string,
     ) => Effect.Effect<string, BotError>;
   }
 >()("t3/bot/Bot") {}
@@ -851,6 +864,7 @@ const make = Effect.gen(function* () {
     const threadId = ThreadId.make(input.threadId ?? `${BOT_TASK_THREAD_PREFIX}${id}`);
     const messageId = MessageId.make(`bot:first:${id}`);
     const modelSelection = selection satisfies ModelSelection;
+    const toolOverrides = assistantToolOverrides(input.assistant);
     const result = yield* launches
       .launch({
         commandId: CommandId.make(`bot:launch:${id}`),
@@ -861,6 +875,7 @@ const make = Effect.gen(function* () {
         runtimeMode: supportedMode(input.assistant.runtimeMode, provider),
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
+        ...(toolOverrides === undefined ? {} : { toolOverrides }),
         ...(input.prompt === undefined
           ? {}
           : { initialMessage: { messageId, text: input.prompt, attachments: [] } }),
@@ -1837,10 +1852,10 @@ const make = Effect.gen(function* () {
     });
     turn.dispatched = true;
     if (queued) {
-      return `已排入${doer.name}的队列（任务「${title}」，话题 #${recordSeq}，它手上已有 ${activeCount} 件在做，做完后会自动开始）。你交代的话已经发到频道里，这一轮到此结束。`;
+      return `已排入${doer.name}的队列（任务 id ${taskId}，「${title}」，话题 #${recordSeq}，它手上已有 ${activeCount} 件在做，做完后会自动开始）。你交代的话已经发到频道里，这一轮到此结束。`;
     }
     yield* launchTaskRun(taskId, liveCardSeq);
-    return `已经派给${doer.name}，任务「${title}」在一个新会话里做（话题 #${recordSeq}）。你交代的话已经发到频道里，这一轮到此结束，不要再写别的。`;
+    return `已经派给${doer.name}，任务 id ${taskId}，「${title}」，在一个新会话里做（话题 #${recordSeq}）。你交代的话已经发到频道里，这一轮到此结束，不要再写别的。`;
   });
 
   /** `chat_tell_task`: more words for a task, while it runs or after it ended. */
@@ -1968,6 +1983,105 @@ const make = Effect.gen(function* () {
     }）。`;
   });
 
+  const stopTask = Effect.fn("Bot.stopTask")(function* (threadId: string, taskId: string) {
+    const state = yield* Ref.get(stateRef);
+    const context = contextOf(state, threadId);
+    if (context === undefined) return "这个会话不在空间里，停不了任务。";
+    const task = state.tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined) return `没有找到任务 ${taskId}。用 chat_tasks 看看现有的任务。`;
+    if (task.archived === true) return `任务「${task.title}」已归档，不需要停。`;
+    if (task.status === "queued") {
+      yield* mutate(
+        (latest) =>
+          [
+            undefined,
+            {
+              ...patchMessage(latest, task.channelId, task.recordSeq, (msg) =>
+                msg.card === undefined
+                  ? msg
+                  : {
+                      ...msg,
+                      card: { ...msg.card, state: "failed" as const, reason: "已取消排队" },
+                    },
+              ),
+              tasks: latest.tasks.map((candidate) =>
+                candidate.id === taskId
+                  ? { ...candidate, status: "stopped" as const, result: "已取消排队" }
+                  : candidate,
+              ),
+            },
+          ] as const,
+      );
+      return `任务「${task.title}」已取消排队。`;
+    }
+    if (task.status !== "running" && task.status !== "waiting")
+      return `任务「${task.title}」已经${TASK_WORD[task.status]}，不需要停。`;
+    const activeTurn = [...turns.values()].find((candidate) => candidate.taskId === taskId);
+    if (activeTurn !== undefined && activeTurn.runId !== undefined) {
+      const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
+      yield* orchestrator
+        .dispatch({
+          type: "run.interrupt",
+          commandId: cmdId,
+          threadId: ThreadId.make(activeTurn.threadId),
+          runId: activeTurn.runId,
+          reason: "主管要求停止",
+        })
+        .pipe(Effect.ignore);
+      return `已请求停止任务「${task.title}」的会话（${activeTurn.threadId}）。`;
+    }
+    return `任务「${task.title}」状态是${TASK_WORD[task.status]}，但没有找到正在跑的会话。`;
+  });
+
+  const retryTask = Effect.fn("Bot.retryTask")(function* (threadId: string, taskId: string) {
+    const state = yield* Ref.get(stateRef);
+    const context = contextOf(state, threadId);
+    if (context === undefined) return "这个会话不在空间里，重试不了任务。";
+    const task = state.tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined) return `没有找到任务 ${taskId}。用 chat_tasks 看看现有的任务。`;
+    if (task.archived === true) return `任务「${task.title}」已归档，不能重试。`;
+    if (task.status === "running" || task.status === "waiting" || task.status === "queued")
+      return `任务「${task.title}」还在${TASK_WORD[task.status]}，不需要重试。`;
+    if (task.threadId === null || task.projectId === null)
+      return `任务「${task.title}」还没有关联会话，重试不了。`;
+    const doer = state.assistants.find((candidate) => candidate.id === task.doerId);
+    if (doer === undefined) return `接这件活的助手已经不在了，重试不了。`;
+    const liveCard = yield* post({
+      channelId: task.channelId,
+      by: task.doerId,
+      thread: task.recordSeq,
+      text: "",
+      mentions: [],
+      card: {
+        kind: "answer",
+        state: "working",
+        notes: ["重新开始执行"],
+        taskId: task.id,
+        title: task.title,
+      },
+    });
+    yield* mutate(
+      (latest) =>
+        [
+          undefined,
+          {
+            ...patchMessage(latest, task.channelId, task.recordSeq, (msg) =>
+              msg.card === undefined
+                ? msg
+                : { ...msg, card: { ...msg.card, state: "working" as const } },
+            ),
+            tasks: latest.tasks.map((candidate) =>
+              candidate.id === taskId
+                ? { ...withoutEndedAt(candidate), status: "running" as const }
+                : candidate,
+            ),
+          },
+        ] as const,
+    );
+    yield* launchTaskRun(task.id, liveCard.seq).pipe(Effect.ignore);
+    return `已重新开始任务「${task.title}」（${doer.name}在做）。`;
+  });
+
   const tasksText = Effect.fn("Bot.tasksText")(function* () {
     const state = yield* Ref.get(stateRef);
     const name = (id: string) =>
@@ -1979,7 +2093,9 @@ const make = Effect.gen(function* () {
         (task) =>
           `- 「${task.title}」${name(task.requesterId)} → ${name(task.doerId)} · ${
             TASK_WORD[task.status]
-          } · id ${task.id}${task.result ? ` · 结果：${flatten(task.result)}` : ""}`,
+          } · id ${task.id}${task.threadId !== null ? ` · 会话 ${task.threadId}` : ""}${
+            task.result ? ` · 结果：${flatten(task.result)}` : ""
+          }`,
       )
       .join("\n");
   });
@@ -2035,6 +2151,25 @@ const make = Effect.gen(function* () {
     yield* requireDispatchingChannel(threadId);
     yield* command({ type: "deleteAssistant", id: id as BotAssistantId });
     return `已删除助手（id: ${id}）。`;
+  });
+
+  const createChannelFromThread = Effect.fn("Bot.createChannelFromThread")(function* (
+    threadId: string,
+    name: string,
+  ) {
+    yield* requireDispatchingChannel(threadId);
+    const trimmed = name.trim();
+    const existing = (yield* Ref.get(stateRef)).channels.find(
+      (channel) => channel.kind === "channel" && channel.name === trimmed,
+    );
+    if (existing !== undefined) return `频道已存在：「${existing.name}」（id ${existing.id}）。`;
+    yield* command({ type: "createChannel", name: trimmed });
+    const created = (yield* Ref.get(stateRef)).channels.findLast(
+      (channel) => channel.kind === "channel" && channel.name === trimmed,
+    );
+    return created === undefined
+      ? "创建成功，但读不到最新状态。"
+      : `已创建频道「${created.name}」（id ${created.id}）。这不是任务会话。`;
   });
 
   const historyText = Effect.fn("Bot.historyText")(function* (
@@ -2267,18 +2402,48 @@ const make = Effect.gen(function* () {
         const givenRoot = input.assistant.workspaceRoot.trim();
         const workspaceRoot =
           givenRoot === path.join(config.baseDir, "bot", "workspaces", id) ? "" : givenRoot;
-        yield* mutate((state) => {
+        const avatarImage = input.assistant.avatarImage?.trim();
+        if (
+          avatarImage !== undefined &&
+          avatarImage !== "" &&
+          (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(avatarImage) ||
+            avatarImage.length > 100_000)
+        ) {
+          return yield* fail("头像图片格式不支持或体积过大。");
+        }
+        const avatarInk = input.assistant.avatarInk?.trim();
+        const avatarEmoji = input.assistant.avatarEmoji?.trim().slice(0, 16);
+        const savedAssistant = yield* mutate((state) => {
           const builtin = state.assistants.find((assistant) => assistant.id === id)?.builtin;
+          const {
+            avatarImage: _rawImg,
+            avatarInk: _rawInk,
+            avatarEmoji: _rawEmoji,
+            allowCall: rawAllowCall,
+            disabledMcpServers: rawDisabledMcp,
+            ...rest
+          } = input.assistant;
+          const cleanedAllow = rawAllowCall?.filter((targetId) => targetId !== id);
+          const cleanedDisabledMcp = rawDisabledMcp
+            ? [...new Set(rawDisabledMcp.map((item) => item.trim()).filter(Boolean))]
+            : undefined;
           const next: BotAssistant = {
-            ...input.assistant,
+            ...rest,
             id,
             name,
             workspaceRoot,
+            ...(avatarInk ? { avatarInk } : {}),
+            ...(avatarEmoji ? { avatarEmoji } : {}),
+            ...(avatarImage ? { avatarImage } : {}),
+            ...(cleanedAllow && cleanedAllow.length > 0 ? { allowCall: cleanedAllow } : {}),
+            ...(cleanedDisabledMcp && cleanedDisabledMcp.length > 0
+              ? { disabledMcpServers: cleanedDisabledMcp }
+              : {}),
             ...(builtin === undefined ? {} : { builtin }),
           };
           const exists = state.assistants.some((assistant) => assistant.id === id);
           return [
-            undefined,
+            next,
             {
               ...state,
               assistants: exists
@@ -2287,6 +2452,20 @@ const make = Effect.gen(function* () {
             },
           ] as const;
         });
+        const latestState = yield* Ref.get(stateRef);
+        const toolOverrides = assistantToolOverrides(savedAssistant) ?? {};
+        for (const binding of Object.values(latestState.bindings)) {
+          if (binding.assistantId !== id) continue;
+          const syncId = yield* uuid;
+          yield* orchestrator
+            .dispatch({
+              type: "thread.tool-overrides.set",
+              commandId: CommandId.make(`bot:mcp-sync:${syncId}`),
+              threadId: ThreadId.make(binding.threadId),
+              toolOverrides,
+            })
+            .pipe(Effect.ignore);
+        }
         return yield* current;
       }
       case "deleteAssistant": {
@@ -3071,6 +3250,8 @@ const make = Effect.gen(function* () {
     searchHistory,
     startTask,
     tellTask,
+    stopTask,
+    retryTask,
     tasksText,
     historyText,
     wrapTask,
@@ -3081,6 +3262,7 @@ const make = Effect.gen(function* () {
     assistantsText,
     saveAssistantFromThread,
     deleteAssistantFromThread,
+    createChannelFromThread,
   } satisfies Bot["Service"];
 });
 

@@ -4,6 +4,11 @@ import {
   type ProviderMcpSignInCompleteResult,
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
+  type ResolvedMcpServer,
+  type ServerMcpOAuthCompleteInput,
+  type ServerMcpOAuthSignOutInput,
+  type ServerMcpOAuthStartInput,
+  type ServerMcpOAuthStatusResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -35,6 +40,16 @@ export class McpSignIn extends Context.Service<
     readonly complete: (
       input: ProviderMcpSignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
+    readonly serverOAuthStatus: Effect.Effect<ServerMcpOAuthStatusResult>;
+    readonly serverOAuthStart: (
+      input: ServerMcpOAuthStartInput,
+    ) => Effect.Effect<ProviderMcpSignInStartResult, ProviderMcpSignInError>;
+    readonly serverOAuthComplete: (
+      input: ServerMcpOAuthCompleteInput,
+    ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
+    readonly serverOAuthSignOut: (
+      input: ServerMcpOAuthSignOutInput,
+    ) => Effect.Effect<void, ProviderMcpSignInError>;
   }
 >()("t3/mcpApps/McpSignIn") {}
 
@@ -293,7 +308,91 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return McpSignIn.of({ start, complete });
+  const resolveConfiguredHttpServer = Effect.fn("McpSignIn.resolveConfiguredHttpServer")(function* (
+    serverName: string,
+  ) {
+    if (Option.isNone(settings)) {
+      return yield* fail(serverName, "Server settings are unavailable.");
+    }
+    const current = yield* settings.value.getSettings.pipe(
+      Effect.mapError(() => fail(serverName, `Couldn't read settings for ${serverName}.`)),
+    );
+    const entry = current.mcpServers[serverName];
+    if (entry === undefined || entry.transport.type !== "http") {
+      return yield* fail(serverName, `${serverName} is not configured as an HTTP MCP server.`);
+    }
+    return { name: serverName, transport: entry.transport } satisfies ResolvedMcpServer;
+  });
+
+  const serverOAuthStatus = Effect.gen(function* () {
+    if (Option.isNone(settings) || Option.isNone(oauth)) {
+      return { signedInServers: [] } satisfies ServerMcpOAuthStatusResult;
+    }
+    const current = yield* settings.value.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    if (current === undefined) {
+      return { signedInServers: [] } satisfies ServerMcpOAuthStatusResult;
+    }
+    const signedInServers: string[] = [];
+    for (const [name, entry] of Object.entries(current.mcpServers)) {
+      if (entry.transport.type !== "http") continue;
+      const holds = yield* oauth.value.holdsToken({ name, transport: entry.transport });
+      if (holds) signedInServers.push(name);
+    }
+    return { signedInServers } satisfies ServerMcpOAuthStatusResult;
+  });
+
+  const serverOAuthStart = Effect.fn("McpSignIn.serverOAuthStart")(function* (
+    input: ServerMcpOAuthStartInput,
+  ) {
+    if (Option.isNone(oauth)) {
+      return yield* fail(input.server, "MCP OAuth is unavailable on this server.");
+    }
+    const resolved = yield* resolveConfiguredHttpServer(input.server);
+    const { authorizationUrl } = yield* oauth.value
+      .start(resolved)
+      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    return { authorizationUrl, signedInAt: null } satisfies ProviderMcpSignInStartResult;
+  });
+
+  const serverOAuthComplete = Effect.fn("McpSignIn.serverOAuthComplete")(function* (
+    input: ServerMcpOAuthCompleteInput,
+  ) {
+    if (Option.isNone(oauth)) {
+      return yield* fail(input.server, "MCP OAuth is unavailable on this server.");
+    }
+    const resolved = yield* resolveConfiguredHttpServer(input.server);
+    yield* oauth.value
+      .complete(resolved, input.callbackUrl)
+      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
+    if (Option.isSome(gateway)) {
+      yield* gateway.value.policyChanged;
+    }
+    return {
+      signedInAt: DateTime.formatIso(yield* DateTime.now),
+    } satisfies ProviderMcpSignInCompleteResult;
+  });
+
+  const serverOAuthSignOut = Effect.fn("McpSignIn.serverOAuthSignOut")(function* (
+    input: ServerMcpOAuthSignOutInput,
+  ) {
+    if (Option.isNone(oauth)) return;
+    const resolved = yield* resolveConfiguredHttpServer(input.server).pipe(Effect.option);
+    if (Option.isSome(resolved)) {
+      yield* oauth.value.signOut(resolved.value);
+      if (Option.isSome(gateway)) {
+        yield* gateway.value.policyChanged;
+      }
+    }
+  });
+
+  return McpSignIn.of({
+    start,
+    complete,
+    serverOAuthStatus,
+    serverOAuthStart,
+    serverOAuthComplete,
+    serverOAuthSignOut,
+  });
 });
 
 export const layer = Layer.effect(McpSignIn, make);

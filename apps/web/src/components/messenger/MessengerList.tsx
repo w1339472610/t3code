@@ -23,6 +23,7 @@ import {
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AssistantFace, RoomFace } from "./Faces";
 import {
   assistantOf,
@@ -349,18 +350,24 @@ export function MessengerList(props: {
             </span>
             <span className="mx-v2-row-time">{listTime(latest(room), now)}</span>
             {options.allowSolve && !isSolved && (
-              <button
-                type="button"
-                className="mx-v2-solve-btn"
-                data-tip="完成并收起"
-                aria-label="完成并收起"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  solveRoom(room.id, room.title);
-                }}
-              >
-                <CheckIcon className="size-3.5" />
-              </button>
+              <SharedTooltipTrigger
+                side="right"
+                label="收尾会话"
+                render={
+                  <button
+                    type="button"
+                    className="mx-v2-solve-btn"
+                    aria-label="收尾会话"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      solveRoom(room.id, room.title);
+                    }}
+                  >
+                    <CheckIcon className="size-3.5" />
+                    <span>收尾</span>
+                  </button>
+                }
+              />
             )}
           </div>
           <div className="mx-v2-row-preview">{roomPreview(space, room)}</div>
@@ -796,32 +803,45 @@ export function MessengerList(props: {
                         <AssistantFace assistant={doer} size={16} />
                         <span className="mx-v2-att-who">{doer?.name ?? "助手"}</span>
                       </span>
-                      <span className="mx-v2-att-status" data-kind={attentionKind}>
-                        <span aria-hidden="true">{attention.mark}</span>
-                        <span>{attention.word}</span>
-                      </span>
-                      <span className="mx-v2-att-hover-acts">
-                        <button
-                          type="button"
-                          className="mx-v2-att-act"
-                          data-tip="稍后查看"
-                          aria-label="稍后查看"
-                          onClick={(event) => openSnoozeMenu(event, task.id)}
-                        >
-                          <ClockIcon className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          className="mx-v2-att-act"
-                          data-tip="收尾"
-                          aria-label="收尾"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            props.onArchiveTask(task.id, true);
-                          }}
-                        >
-                          <CheckIcon className="size-3.5" />
-                        </button>
+                      <span className="mx-v2-att-status-slot">
+                        <span className="mx-v2-att-status" data-kind={attentionKind}>
+                          <span aria-hidden="true">{attention.mark}</span>
+                          <span>{attention.word}</span>
+                        </span>
+                        <span className="mx-v2-att-hover-acts">
+                          <SharedTooltipTrigger
+                            side="right"
+                            label="稍后查看"
+                            render={
+                              <button
+                                type="button"
+                                className="mx-v2-att-act"
+                                aria-label="稍后查看"
+                                onClick={(event) => openSnoozeMenu(event, task.id)}
+                              >
+                                <ClockIcon className="size-3.5" />
+                              </button>
+                            }
+                          />
+                          <SharedTooltipTrigger
+                            side="right"
+                            label="收尾会话"
+                            render={
+                              <button
+                                type="button"
+                                className="mx-v2-att-act mx-v2-att-act-label"
+                                aria-label="收尾会话"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  props.onArchiveTask(task.id, true);
+                                }}
+                              >
+                                <CheckIcon className="size-3.5" />
+                                <span>收尾</span>
+                              </button>
+                            }
+                          />
+                        </span>
                       </span>
                     </div>
                     <div className="mx-v2-att-title">{task.title}</div>

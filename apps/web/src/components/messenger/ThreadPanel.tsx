@@ -268,11 +268,7 @@ export function ThreadPanel(props: {
         </div>
       )}
       <div className="mx-scroll-wrap">
-        <div
-          className="mx-scroll"
-          key={`scroll-${props.room.id}-${root.seq}`}
-          ref={scrollRef}
-        >
+        <div className="mx-scroll" key={`scroll-${props.room.id}-${root.seq}`} ref={scrollRef}>
           <div className="mx-scroll-inner">
             {origin !== undefined ? (
               <MessageItem
@@ -353,10 +349,7 @@ export function ThreadPanel(props: {
           quoteRef.current = quote;
         }}
       />
-      <BotSelectionToolbar
-        viewport={scrollElement}
-        onQuote={(text) => quoteRef.current(text)}
-      />
+      <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />
     </aside>
   );
 }

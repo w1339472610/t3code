@@ -202,6 +202,10 @@ import {
   ProviderMcpSignInError,
   ProviderMcpSignInStartInput,
   ProviderMcpSignInStartResult,
+  ServerMcpOAuthCompleteInput,
+  ServerMcpOAuthSignOutInput,
+  ServerMcpOAuthStartInput,
+  ServerMcpOAuthStatusResult,
   ProviderUploadFeedbackError,
   ProviderUploadFeedbackInput,
   ProviderUploadFeedbackResult,
@@ -542,6 +546,10 @@ export const WS_METHODS = {
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  serverMcpOAuthStatus: "server.mcpOAuth.status",
+  serverMcpOAuthStart: "server.mcpOAuth.start",
+  serverMcpOAuthComplete: "server.mcpOAuth.complete",
+  serverMcpOAuthSignOut: "server.mcpOAuth.signOut",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -1941,6 +1949,30 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
 
+const WsServerMcpOAuthStatusRpc = Rpc.make(WS_METHODS.serverMcpOAuthStatus, {
+  payload: Schema.Struct({}),
+  success: ServerMcpOAuthStatusResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerMcpOAuthStartRpc = Rpc.make(WS_METHODS.serverMcpOAuthStart, {
+  payload: ServerMcpOAuthStartInput,
+  success: ProviderMcpSignInStartResult,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsServerMcpOAuthCompleteRpc = Rpc.make(WS_METHODS.serverMcpOAuthComplete, {
+  payload: ServerMcpOAuthCompleteInput,
+  success: ProviderMcpSignInCompleteResult,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsServerMcpOAuthSignOutRpc = Rpc.make(WS_METHODS.serverMcpOAuthSignOut, {
+  payload: ServerMcpOAuthSignOutInput,
+  success: Schema.Void,
+  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeVcsBranchRpc = Rpc.make(WS_METHODS.subscribeVcsBranch, {
   payload: VcsStatusInput,
   success: VcsBranchStatus,
@@ -2814,6 +2846,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsServerMcpOAuthStatusRpc,
+  WsServerMcpOAuthStartRpc,
+  WsServerMcpOAuthCompleteRpc,
+  WsServerMcpOAuthSignOutRpc,
   WsSubscribeVcsStatusRpc,
   WsSubscribeVcsBranchRpc,
   WsVcsRefreshBranchRpc,
