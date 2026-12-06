@@ -1,8 +1,14 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  ChevronsUpDownIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -18,9 +24,13 @@ import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
+  getMessengerUiState,
+  isSessionPath,
+  setLastSessionPath,
+  triggerModeSlide,
+} from "../messenger/messengerUiStore";
+import {
   resolveEnvironmentIdentificationPillLabel,
-  resolveSidebarStageBackdropVariant,
-  SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
@@ -36,7 +46,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
-import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
+import { isSidebarUtilityPage, useIsBotMode, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -53,10 +63,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
-  const backdropVariant = resolveSidebarStageBackdropVariant(
-    stageLabel,
-    environmentIdentificationMode,
-  );
   const pillLabel =
     environmentIdentificationMode === "pill"
       ? resolveEnvironmentIdentificationPillLabel(stageLabel)
@@ -69,29 +75,28 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         isElectron && "drag-region",
       )}
     >
-      {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
         <SidebarTrigger
-          variant={backdropVariant ? "media-navigation" : "ghost"}
+          variant="ghost"
           className="relative top-auto translate-y-0"
           aria-label={gt`Toggle main sidebar`}
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
-          <div className="hidden items-center md:flex">
-            <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-            <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
+      <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-x-2 overflow-hidden py-0.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <SidebarBrand onBackdrop={false} />
+          {pillLabel ? (
+            <div className="ml-1 flex h-7 shrink-0 items-center">
+              <Badge data-environment-identification="pill" size="sm" variant="secondary">
+                {pillLabel}
+              </Badge>
+            </div>
+          ) : null}
+          <div className="ml-auto hidden shrink-0 items-center md:flex">
+            <HistoryNavigationButton direction="back" onBackdrop={false} />
+            <HistoryNavigationButton direction="forward" onBackdrop={false} />
           </div>
         </div>
-        {pillLabel ? (
-          <div className="ml-1 flex h-7 items-center">
-            <Badge data-environment-identification="pill" size="sm" variant="secondary">
-              {pillLabel}
-            </Badge>
-          </div>
-        ) : null}
       </div>
     </div>
   );
@@ -170,17 +175,83 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const navigate = useNavigate();
+  const router = useRouter();
+  const isBotMode = useIsBotMode();
+
+  const handleToggleMode = () => {
+    const ui = getMessengerUiState();
+    if (isBotMode) {
+      triggerModeSlide("to-sessions");
+      if (isSessionPath(ui.lastSessionPath)) {
+        void router.navigate({ href: ui.lastSessionPath });
+      } else {
+        void navigate({ to: "/" });
+      }
+    } else {
+      setLastSessionPath(router.state.location.href);
+      triggerModeSlide("to-bot");
+      void navigate({
+        to: "/space",
+        search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
+      });
+    }
+  };
+
   return (
-    <Link
-      aria-label={gt`T3 Code home`}
-      className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-        onBackdrop ? "text-white" : "text-foreground",
-      )}
-      to="/"
-    >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
-    </Link>
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          onClick={handleToggleMode}
+          aria-label={isBotMode ? gt`Switch to T3 Code` : gt`Switch to Mira Bot`}
+          data-bot-mode={isBotMode ? "true" : "false"}
+          className={cn(
+            "mx-brand-toggle group relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border px-2 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:flex",
+            onBackdrop
+              ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
+              : "border-border/70 bg-sidebar-row-hover/55 text-foreground hover:border-border hover:bg-sidebar-row-hover",
+          )}
+        >
+          <span className="mx-brand-ico-wrap" aria-hidden="true">
+            <span className="mx-brand-ico mx-brand-ico-bot">
+              <svg
+                viewBox="0 0 32 32"
+                className={cn("size-4", onBackdrop ? "text-white" : "text-primary")}
+              >
+                <path
+                  d="M16 3.5C22.4 3.5 28 7.5 28.8 14.2C29.6 20.8 25.8 28 17.5 28.7C9.2 29.4 3.5 23.4 3.5 16.5C3.5 9.6 9.2 3.5 16 3.5Z"
+                  fill="currentColor"
+                />
+                <ellipse cx="13.2" cy="15.8" rx="1.45" ry="2.2" fill="var(--background)" />
+                <ellipse cx="18.9" cy="15.8" rx="1.45" ry="2.2" fill="var(--background)" />
+              </svg>
+            </span>
+            <span className="mx-brand-ico mx-brand-ico-t3">
+              <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+            </span>
+          </span>
+          <span className="mx-brand-roller">
+            <span className="mx-brand-roller-track">
+              <span className="mx-brand-name">
+                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+                {"Mira Bot"}
+              </span>
+              <span className="mx-brand-name text-muted-foreground font-medium">
+                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+                {"Code"}
+              </span>
+            </span>
+          </span>
+          <ChevronsUpDownIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground/80 transition-colors group-hover:text-foreground"
+          />
+        </button>
+      }
+      label={isBotMode ? gt`Switch to T3 Code` : gt`Switch to Mira Bot`}
+      side="bottom"
+    />
   );
 }
 
@@ -229,9 +300,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const isOnUtilityPage = useLocation({
-    select: (location) => isSidebarUtilityPage(location.pathname),
-  });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const isBotMode = useIsBotMode();
+  const isOnUtilityPage = isSidebarUtilityPage(pathname);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
@@ -286,14 +357,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Settings`}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
+          {!isBotMode && pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt`Pull requests`}
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          {issuesSupported && !hiddenEntries.includes("issues") ? (
+          {!isBotMode && issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}

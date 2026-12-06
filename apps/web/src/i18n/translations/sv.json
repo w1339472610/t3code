@@ -6242,6 +6242,7 @@
   "9cf217639b7829ef": "Växla huvudsidofält",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
   "3d57efc5e941cd4b": "Trådar",
+  "e2e6d53f1a7990d0": "Mira Bot",
   "9ca05b5fe661652d": "Sök refs...",
   "ed84bc1fcb047d58": "Starta worktree från fjärrgrenen",
   "abe09be0859888d6": "aktuell",
@@ -6435,6 +6436,7 @@
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
   "f8abce94738017ae": "Det gick inte att komprimera kontexten.",
+  "b5c3bd0f05b3cde3": "Chatten kan inte ta emot inmatning just nu.",
   "a4207f6bc2774754": [
     [
       "count",
@@ -12127,7 +12129,6 @@
   "9b06e8601b5b3727": "Kopiera omnämnande",
   "b0e67819483ba238": "Det gick inte att kopiera omnämnandet",
   "95acc5776c80a51d": "Öppna en chatt för det här projektet och försök igen.",
-  "b5c3bd0f05b3cde3": "Chatten kan inte ta emot inmatning just nu.",
   "da538f16f19de0d3": "Läser in…",
   "4a60f865b23293c1": ["Sök filer i ", ["projectName"]],
   "2a318dcf1e4415f9": [["error"], " Klicka för att försöka igen."],
@@ -17178,6 +17179,8 @@
   "bb45f1f3e73b1a88": "Blandat",
   "1fdf38562bbcf86e": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång med Claude eller Codex. Tab använder det. Varje förslag är en extra cachad begäran i ditt abonnemang. Kräver Codex 0.165+. Claude-trådar uppdateras vid omstart.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
+  "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
+  "889c35cc22f62748": "MCP-gateway",
   "a9a30551ce8c448f": "Simlock-enhetsvärdar",
   "852caba091be79ab": "På en Mac klonas nya worktrees från en utcheckning som cachas i T3-hemmappen i stället för att varje fil skrivs. Använder Gits vanliga utcheckning när det inte går. Om du stänger av det tas cachen bort.",
   "eaa192350a5a77de": "Snabb utcheckning av worktree",
@@ -20668,6 +20671,7 @@
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "7e4e0b984dd8e00d": "beta tabb autokomplettering förutsäg nästa meddelande claude codex spöktext",
+  "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy",
   "6c09c8eca7fa5da8": "Simlock-enhetsvärdar (alfa)",
   "f64cfb78d6194173": "beta alpha simlock callstack simulator emulator ios android pool lån gateway",
   "53893f6abff70b43": "beta snabb worktree utcheckning klon apfs copy-on-write cache macos hastighet",
@@ -20880,7 +20884,8 @@
   "5d79960ab601b701": "Välj kortkommando",
   "2fbd421139ce3c29": "Gå tillbaka",
   "c4828c33d09ed09c": "Gå framåt",
-  "18600b36873c0a35": "T3 Code start",
+  "ff6d10ecad86bb5f": "Switch to T3 Code",
+  "160debd30c2c7939": "Switch to Mira Bot",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -22370,8 +22375,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "4674823505f89562": "Agenter når HTTP MCP-servrar via T3 Code, som loggar in på dem och håller inloggningen borta från agentens konfiguration. Servrar som är inloggade någon annanstans loggar in här igen. Öppna trådar byter när deras agent startar om.",
-  "889c35cc22f62748": "MCP-gateway",
-  "68cb5aca87d53d1d": "beta mcp server gateway logga in oauth token claude codex anslutning proxy"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

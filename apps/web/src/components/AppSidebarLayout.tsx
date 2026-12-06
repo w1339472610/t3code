@@ -48,10 +48,16 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { BotSidebar } from "./messenger/BotSidebar";
-import { AppRail, type AppMode } from "./messenger/AppRail";
+import {
+  getMessengerUiState,
+  isSessionPath,
+  setLastSessionPath,
+  triggerModeSlide,
+  useMessengerUiState,
+} from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
-import { isAppModalPage } from "./sidebar/mainAppLocation";
+import { isAppModalPage, useIsBotMode } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import {
   clampThreadSidebarWidth,
@@ -443,10 +449,54 @@ export function AppSidebarLayout({
   }));
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
+  const router = useRouter();
   const pathname = useLocation({ select: (location) => location.pathname });
-  // The space (消息) fills the window on its own; everything else is the sessions side, beside
-  // the thread sidebar.
-  const appMode: AppMode = pathname.startsWith("/space") ? "messages" : "sessions";
+  const locationHref = useLocation({ select: (location) => location.href });
+  const isMessagesMode = useIsBotMode();
+  const { modeTransition } = useMessengerUiState();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers last non-space route for Mira Bot <-> T3 Code mode toggle
+  useEffect(() => {
+    if (isSessionPath(pathname)) {
+      setLastSessionPath(locationHref);
+    }
+  }, [pathname, locationHref]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (T3 Code) mode switch shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isAppModalPage(pathname)) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing)
+        return;
+      if (event.key !== "1" && event.key !== "2") return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest("input, textarea, select, [contenteditable]")
+      ) {
+        return;
+      }
+      if (event.key === "1" && !pathname.startsWith("/space")) {
+        event.preventDefault();
+        const ui = getMessengerUiState();
+        setLastSessionPath(router.state.location.href);
+        triggerModeSlide("to-bot");
+        void router.navigate({
+          to: "/space",
+          search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
+        });
+      } else if (event.key === "2" && pathname.startsWith("/space")) {
+        event.preventDefault();
+        const ui = getMessengerUiState();
+        triggerModeSlide("to-sessions");
+        if (isSessionPath(ui.lastSessionPath)) {
+          void router.navigate({ href: ui.lastSessionPath });
+        } else {
+          void router.navigate({ to: "/" });
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pathname, router]);
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
@@ -475,22 +525,15 @@ export function AppSidebarLayout({
     subscribeToWindowFullscreen,
     readWindowFullscreen,
   );
-  const isMessagesMode = appMode === "messages";
-  const railLights = !isMessagesMode && isMacosDesktop && !isWindowFullscreen;
   const windowControlsInsetStyle = (
-    isMacosDesktop && !isWindowFullscreen && isMessagesMode
+    isMacosDesktop && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
-  // Beside the sessions side the rail is 80px wide and holds the window's own controls in its
-  // top, so the sidebar starts after it and keeps its usual inset.
-  const railStyle = {
-    "--sidebar-rail-w": isMessagesMode ? "0px" : railLights ? "80px" : "56px",
-  } as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
-    ...railStyle,
+    "--sidebar-rail-w": "0px",
     ...windowControlsInsetStyle,
   } as CSSProperties;
 
@@ -499,10 +542,10 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        data-mode-slide={modeTransition?.dir}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
-        <AppRail mode={appMode} nativeLights={railLights} />
         {showSidebar ? (
           <>
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
@@ -512,7 +555,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={gt`Threads`}
+              aria-label={isMessagesMode ? gt`Mira Bot` : gt`Threads`}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,

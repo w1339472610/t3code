@@ -1,18 +1,58 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useMatches, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { GlobalRightPanelHost } from "../components/GlobalRightPanelHost";
+import {
+  MessengerPage,
+  parseMessengerSearch,
+  parseMessengerSearchFromHref,
+  type MessengerSearch,
+} from "../components/messenger/MessengerPage";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { getAppModalReturnHref, isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
+function messengerSearchKey(search: MessengerSearch | null): string | null {
+  if (!search) return null;
+  return JSON.stringify([
+    search.channel ?? "",
+    search.thread ?? "",
+    search.tasks ?? "",
+    search.settings ?? "",
+    search.create ?? "",
+    search.mock ?? "",
+  ]);
+}
+
+function useShownSpaceSearch(modalOpen: boolean): MessengerSearch | null {
+  const routeSpaceSearch = useMatches({
+    select: (matches) => {
+      const spaceMatch = matches.find((match) => match.routeId === "/_chat/space");
+      return spaceMatch ? parseMessengerSearch(spaceMatch.search as Record<string, unknown>) : null;
+    },
+  });
+  const [backgroundSpaceSearch, setBackgroundSpaceSearch] = useState<MessengerSearch | null>(() =>
+    modalOpen ? parseMessengerSearchFromHref(getAppModalReturnHref()) : routeSpaceSearch,
+  );
+  if (
+    !modalOpen &&
+    messengerSearchKey(backgroundSpaceSearch) !== messengerSearchKey(routeSpaceSearch)
+  ) {
+    setBackgroundSpaceSearch(routeSpaceSearch);
+  }
+  return modalOpen ? backgroundSpaceSearch : routeSpaceSearch;
+}
+
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const shownSpaceSearch = useShownSpaceSearch(modalOpen);
+  const navigate = useNavigate();
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
@@ -21,6 +61,14 @@ function ChatRouteLayout() {
       <GlobalRightPanelHost modalOpen={modalOpen}>
         {shownTarget ? (
           <ThreadRouteView target={shownTarget} background={modalOpen} />
+        ) : shownSpaceSearch ? (
+          <MessengerPage
+            search={shownSpaceSearch}
+            background={modalOpen}
+            onSearch={(next) =>
+              void navigate({ to: "/space", search: next, replace: true, resetScroll: false })
+            }
+          />
         ) : modalOpen ? (
           <SidebarInset className="h-dvh" />
         ) : (
