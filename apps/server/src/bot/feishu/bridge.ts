@@ -26,6 +26,7 @@ import {
   buildAnsweredChoiceCard,
   buildChoiceCard,
   buildFinalCards,
+  buildSettledCard,
   buildWorkingCard,
   extractOutboundAttachments,
   formatInboundAttachments,
@@ -39,12 +40,11 @@ import {
   type FeishuInboundMessage,
 } from "./client.ts";
 import {
-  beginFeishuAppRegistration,
-  type FeishuHttpPostForm,
   type FeishuRegistrationBeginResult,
+  type FeishuRegistrationClient,
   type FeishuRegistrationPollResult,
   type FeishuRegistrationSuccess,
-  pollFeishuAppRegistration,
+  httpFeishuRegistration,
 } from "./registration.ts";
 
 const FEISHU_SECRET_KEY = "bot-feishu-app-secret";
@@ -68,6 +68,7 @@ interface StoredFeishuConfig {
 interface OutboundCardState {
   feishuMessageId: string | null;
   lastSentPayload: string;
+  settledCard: Record<string, unknown>;
   lastPatchedAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   finalized: boolean;
@@ -105,8 +106,8 @@ export interface FeishuBridgeDeps {
   readonly createClient?: (
     callbacks: ConstructorParameters<typeof FeishuDirectClient>[0],
   ) => FeishuTransport;
-  /** Test seam for the device-code registration HTTP calls. */
-  readonly postRegistrationForm?: FeishuHttpPostForm;
+  /** Test seam for the device-code registration endpoints. */
+  readonly registration?: FeishuRegistrationClient;
 }
 
 export interface FeishuBridge {
@@ -293,12 +294,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
       catch: (cause) => new BotError({ message: String(cause) }),
     }).pipe(Effect.orElseSucceed(() => null));
 
-  const answerChoice = (
-    channelId: string,
-    seq: number,
-    answer: string,
-    feishuMessageId: string,
-  ) =>
+  const answerChoice = (channelId: string, seq: number, answer: string, feishuMessageId: string) =>
     deps
       .runCommand({
         type: "answerCard",
@@ -397,9 +393,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
       const downloaded = yield* Effect.forEach(inbound.attachments, (ref) =>
         downloadAttachment(inbound, ref),
       );
-      const files = downloaded.filter(
-        (file): file is DownloadedFeishuAttachment => file !== null,
-      );
+      const files = downloaded.filter((file): file is DownloadedFeishuAttachment => file !== null);
       const note = formatInboundAttachments(files, inbound.attachments.length - files.length);
       outgoing = outgoing === "" ? note : `${outgoing}\n\n${note}`;
     }
@@ -485,10 +479,12 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
     if (isWorking) {
       const workingCard = buildWorkingCard(message, assistantName);
       const serialized = JSON.stringify(workingCard);
+      const settledCard = buildSettledCard(message, assistantName);
       if (!cardState) {
         cardState = {
           feishuMessageId: null,
           lastSentPayload: serialized,
+          settledCard,
           lastPatchedAt: Date.now(),
           timer: null,
           finalized: false,
@@ -510,6 +506,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
         cardState.timer = null;
         cardState.lastPatchedAt = Date.now();
         cardState.lastSentPayload = serialized;
+        cardState.settledCard = settledCard;
         enqueueCardOp(key, cardState, async () => {
           if (cardState!.feishuMessageId) {
             await client.patchCard(cardState!.feishuMessageId, workingCard);
@@ -538,6 +535,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
       cardState = {
         feishuMessageId: null,
         lastSentPayload: "",
+        settledCard: {},
         lastPatchedAt: 0,
         timer: null,
         finalized: true,
@@ -595,6 +593,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
 
     const feishuSeqs = feishuConversationSeqs(channelMessages);
     let nextHighWater = lastSynced;
+    const stillTracked = new Set<string>();
     for (const message of channelMessages) {
       const key = `${message.channelId}:${message.seq}`;
       const isTracked = activeCards.has(key) || choiceCards.has(key);
@@ -607,6 +606,22 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
       const assistant = snapshot.assistants.find((a) => a.id === message.by);
       const assistantName = assistant?.name ?? message.by;
       syncMessageToFeishu(ownerOpenId, message, assistantName);
+      if (activeCards.has(key) || choiceCards.has(key)) stillTracked.add(key);
+    }
+    // A tracked card leaves the log without a final text when its turn ended by handing out a
+    // task, or when the person recalled or deleted it: nothing later would settle it.
+    for (const [key, cardState] of activeCards) {
+      if (stillTracked.has(key)) continue;
+      if (cardState.timer) clearTimeout(cardState.timer);
+      cardState.finalized = true;
+      const card = cardState.settledCard;
+      enqueueCardOp(key, cardState, async () => {
+        if (cardState.feishuMessageId) await client.patchCard(cardState.feishuMessageId, card);
+      });
+      activeCards.delete(key);
+    }
+    for (const key of choiceCards.keys()) {
+      if (!stillTracked.has(key)) choiceCards.delete(key);
     }
     lastSyncedSeqByChannel.set(channelId, nextHighWater);
   };
@@ -721,18 +736,15 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
     deps.onStateChanged();
   });
 
+  const registrationClient = deps.registration ?? httpFeishuRegistration();
   const pollRegistrationOnce = (service: BotFeishuService, deviceCode: string, interval: number) =>
-    Effect.tryPromise({
-      try: () =>
-        pollFeishuAppRegistration(service, deviceCode, interval, deps.postRegistrationForm),
-      catch: (cause) =>
-        new BotError({ message: cause instanceof Error ? cause.message : String(cause) }),
-    }).pipe(
-      Effect.mapError((error) => error.message),
-      Effect.orElseSucceed(
-        (message): FeishuRegistrationPollResult => ({ status: "error", message }),
-      ),
-    );
+    registrationClient
+      .poll(service, deviceCode, interval)
+      .pipe(
+        Effect.catch((message) =>
+          Effect.succeed<FeishuRegistrationPollResult>({ status: "error", message }),
+        ),
+      );
 
   const endRegistration = (
     run: number,
@@ -845,11 +857,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
     yield* cancelRegistration();
     const run = registrationRun;
     const assistantId = input.assistantId ?? config?.assistantId ?? DEFAULT_ASSISTANT_ID;
-    const begin = yield* Effect.tryPromise({
-      try: () => beginFeishuAppRegistration(input.service, deps.postRegistrationForm),
-      catch: (cause) =>
-        new BotError({ message: cause instanceof Error ? cause.message : String(cause) }),
-    }).pipe(Effect.mapError((error) => error.message));
+    const begin = yield* registrationClient.begin(input.service);
 
     registration = {
       status: "pending",

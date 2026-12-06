@@ -1,5 +1,6 @@
 // @effect-diagnostics globalFetch:off -- standalone Feishu OAuth device-code registration HTTP client
 import type { BotFeishuService } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 export const FEISHU_ACCOUNTS_BASE_URL = "https://accounts.feishu.cn";
 export const LARK_ACCOUNTS_BASE_URL = "https://accounts.larksuite.com";
@@ -34,9 +35,24 @@ export type FeishuRegistrationPollResult =
       readonly tenantBrand?: BotFeishuService;
     }
   | { readonly status: "success"; readonly result: FeishuRegistrationSuccess }
-  | { readonly status: "expired"; readonly message: string; readonly tenantBrand?: BotFeishuService }
+  | {
+      readonly status: "expired";
+      readonly message: string;
+      readonly tenantBrand?: BotFeishuService;
+    }
   | { readonly status: "denied"; readonly message: string; readonly tenantBrand?: BotFeishuService }
   | { readonly status: "error"; readonly message: string; readonly tenantBrand?: BotFeishuService };
+
+export interface FeishuRegistrationClient {
+  readonly begin: (
+    service: BotFeishuService,
+  ) => Effect.Effect<FeishuRegistrationBeginResult, string>;
+  readonly poll: (
+    service: BotFeishuService,
+    deviceCode: string,
+    interval: number,
+  ) => Effect.Effect<FeishuRegistrationPollResult, string>;
+}
 
 function accountsBase(service: BotFeishuService): string {
   return service === "lark" ? LARK_ACCOUNTS_BASE_URL : FEISHU_ACCOUNTS_BASE_URL;
@@ -187,4 +203,24 @@ function getString(obj: Record<string, unknown>, key: string): string {
 function getNumber(obj: Record<string, unknown>, key: string, fallback: number): number {
   const value = obj[key];
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/** The device-code endpoints over HTTP; a failed request reads as its error message. */
+export function httpFeishuRegistration(
+  postForm: FeishuHttpPostForm = defaultFeishuPostForm,
+): FeishuRegistrationClient {
+  const messageOf = (cause: unknown): string =>
+    cause instanceof Error ? cause.message : String(cause);
+  return {
+    begin: (service) =>
+      Effect.tryPromise({
+        try: () => beginFeishuAppRegistration(service, postForm),
+        catch: messageOf,
+      }),
+    poll: (service, deviceCode, interval) =>
+      Effect.tryPromise({
+        try: () => pollFeishuAppRegistration(service, deviceCode, interval, postForm),
+        catch: messageOf,
+      }),
+  };
 }

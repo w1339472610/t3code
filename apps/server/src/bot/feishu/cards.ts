@@ -361,6 +361,20 @@ export function buildWorkingCard(
   return buildMarkdownCardV2(sections.join("\n\n"));
 }
 
+/** For a working card whose message left the log without a final text, so it stops saying it thinks. */
+export function buildSettledCard(
+  message: BotMessage,
+  assistantName: string,
+): Record<string, unknown> {
+  return buildWorkingCard(
+    {
+      ...message,
+      ...(message.card === undefined ? {} : { card: { ...message.card, statusText: "已结束" } }),
+    },
+    assistantName,
+  );
+}
+
 export function buildFinalCards(
   message: BotMessage,
   assistantName: string,
@@ -592,23 +606,37 @@ export function stripAttachmentLinks(
 ): string {
   if (attachments.length === 0) return markdown;
   const sent = new Set(attachments.map((attachment) => attachment.absPath));
-  return markdown.replace(LOCAL_LINK_SOURCE, (whole: string, _bang: string, label: string, target: string) => {
-    const absPath = localLinkPath(target);
-    if (absPath === null || !sent.has(absPath)) return whole;
-    return label.trim() || baseNameOf(absPath);
-  });
+  return markdown.replace(
+    LOCAL_LINK_SOURCE,
+    (whole: string, _bang: string, label: string, target: string) => {
+      const absPath = localLinkPath(target);
+      if (absPath === null || !sent.has(absPath)) return whole;
+      return label.trim() || baseNameOf(absPath);
+    },
+  );
 }
 
 /** Appended to the person's message so the assistant can open what they sent from Feishu. */
 export function formatInboundAttachments(
-  files: ReadonlyArray<{ readonly kind: "image" | "file"; readonly absPath: string; readonly fileName: string }>,
+  files: ReadonlyArray<{
+    readonly kind: "image" | "file";
+    readonly absPath: string;
+    readonly fileName: string;
+  }>,
   failedCount: number,
 ): string {
-  const lines = files.map((file) =>
-    file.kind === "image" ? `- 图片：${file.absPath}` : `- 文件（${file.fileName}）：${file.absPath}`,
+  const lines: Array<string> = files.map((file) =>
+    file.kind === "image"
+      ? `- 图片：${file.absPath}`
+      : `- 文件（${file.fileName}）：${file.absPath}`,
   );
   if (failedCount > 0) lines.push(`- 另有 ${failedCount} 个附件下载失败`);
-  return `[飞书附件 · 已保存到本机，可直接读取或查看]\n${lines.join("\n")}`;
+  const header =
+    files.length > 0
+      ? "[飞书附件 · 已保存到本机，可直接读取或查看]"
+      : "[飞书附件 · 下载失败，没能读取，请告诉对方重发或换个方式提供]";
+  lines.unshift(header);
+  return lines.join("\n");
 }
 
 function localLinkPath(target: string): string | null {
