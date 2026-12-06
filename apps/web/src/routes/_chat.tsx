@@ -12,7 +12,7 @@ import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { getAppModalReturnHref, isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SidebarInset } from "../components/ui/sidebar";
-import { resolveThreadRouteTarget } from "../threadRoutes";
+import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
@@ -49,31 +49,59 @@ function useShownSpaceSearch(modalOpen: boolean): MessengerSearch | null {
 }
 
 function ChatRouteLayout() {
-  // Render both routes here so draft promotion keeps the same ChatView mounted.
+  // Render both routes here so draft promotion keeps the same ChatView mounted,
+  // and switching between Session and Mira Bot (/space) avoids remounting either view.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
   const shownSpaceSearch = useShownSpaceSearch(modalOpen);
   const navigate = useNavigate();
+
+  const [cachedTarget, setCachedTarget] = useState<ThreadRouteTarget | null>(shownTarget);
+  if (shownTarget !== null && shownTarget !== cachedTarget) {
+    setCachedTarget(shownTarget);
+  }
+  const [cachedSpaceSearch, setCachedSpaceSearch] = useState<MessengerSearch | null>(
+    shownSpaceSearch,
+  );
+  if (
+    shownSpaceSearch !== null &&
+    messengerSearchKey(shownSpaceSearch) !== messengerSearchKey(cachedSpaceSearch)
+  ) {
+    setCachedSpaceSearch(shownSpaceSearch);
+  }
+
+  const activeTarget = shownTarget ?? (shownSpaceSearch !== null ? cachedTarget : null);
+  const activeSpaceSearch = shownSpaceSearch ?? (shownTarget !== null ? cachedSpaceSearch : null);
+
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
       <GlobalRightPanelHost modalOpen={modalOpen}>
-        {shownTarget ? (
-          <ThreadRouteView target={shownTarget} background={modalOpen} />
-        ) : shownSpaceSearch ? (
+        {activeTarget ? (
+          <ThreadRouteView
+            target={activeTarget}
+            background={modalOpen || shownTarget === null}
+            hidden={shownTarget === null}
+          />
+        ) : null}
+        {activeSpaceSearch ? (
           <MessengerPage
-            search={shownSpaceSearch}
-            background={modalOpen}
+            search={activeSpaceSearch}
+            background={modalOpen || shownSpaceSearch === null}
+            hidden={shownSpaceSearch === null}
             onSearch={(next) =>
               void navigate({ to: "/space", search: next, replace: true, resetScroll: false })
             }
           />
-        ) : modalOpen ? (
-          <SidebarInset className="h-dvh" />
-        ) : (
-          <Outlet />
-        )}
+        ) : null}
+        {!shownTarget && !shownSpaceSearch ? (
+          modalOpen ? (
+            <SidebarInset className="h-dvh" />
+          ) : (
+            <Outlet />
+          )
+        ) : null}
       </GlobalRightPanelHost>
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />

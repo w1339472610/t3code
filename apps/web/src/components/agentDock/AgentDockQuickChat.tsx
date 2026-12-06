@@ -250,7 +250,11 @@ export function AgentDockQuickChat({
         <button
           type="button"
           className="adock-chat-main-button"
-          aria-label={gt`Open in main window`}
+          aria-label={
+            assistant.tagline
+              ? gt`Open ${assistant.name} in main window: ${assistant.tagline}`
+              : gt`Open ${assistant.name} in main window`
+          }
           onClick={() => {
             onAction({
               type: "openAssistant",
@@ -262,7 +266,7 @@ export function AgentDockQuickChat({
         >
           <AssistantFace
             assistant={mxAssistant}
-            size={44}
+            size={26}
             working={assistant.working}
             ring={assistant.working || assistant.waiting}
           />
@@ -277,9 +281,6 @@ export function AgentDockQuickChat({
                 </span>
               ) : null}
             </div>
-            {assistant.tagline ? (
-              <div className="adock-panel-subtitle">{assistant.tagline}</div>
-            ) : null}
           </div>
         </button>
       </header>

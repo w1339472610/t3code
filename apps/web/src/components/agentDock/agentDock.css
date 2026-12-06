@@ -325,6 +325,10 @@
   user-select: text;
 }
 
+.adock-root[data-overlay="true"] .adock-chat-panel {
+  box-shadow: none;
+}
+
 .adock-chat-stream {
   flex: 1;
   min-height: 0;
@@ -404,11 +408,11 @@
 .adock-chat-header {
   position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 7px;
-  padding: 18px 12px 8px;
-  text-align: center;
+  gap: 8px;
+  padding: 8px 8px 6px 10px;
+  text-align: left;
 }
 
 .adock-chat-header .adock-icon-btn {
@@ -419,11 +423,12 @@
 
 .adock-chat-main-button {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 7px;
-  max-width: calc(100% - 44px);
-  padding: 2px 8px;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  padding: 2px 6px;
   border: 0;
   border-radius: 12px;
   background: none;
@@ -444,7 +449,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 1px;
   min-width: 0;
   max-width: 100%;
 }

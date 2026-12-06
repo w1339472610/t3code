@@ -39,7 +39,7 @@ export function TasksDrawer(props: {
   const finished = tasks.filter(({ task }) => task.status === "done" || task.status === "failed");
   const archiveAll = () => {
     for (const { task } of finished) actions.archiveTask(task.id, true);
-    flash(finished.length === 0 ? "没有可归档的" : `归档了 ${finished.length} 件`);
+    flash(finished.length === 0 ? "没有可收尾的" : `收尾了 ${finished.length} 件`);
   };
 
   const row = ({ task, recordSeq }: { task: MxTask; recordSeq: number }) => {
@@ -142,7 +142,7 @@ export function TasksDrawer(props: {
             <div className="mx-section">
               有结果 {finished.length}
               <button type="button" className="mx-section-link" onClick={archiveAll}>
-                全部归档
+                全部收尾
               </button>
             </div>
             {finished.map(row)}

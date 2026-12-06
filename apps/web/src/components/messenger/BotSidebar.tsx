@@ -37,7 +37,8 @@ function parseSpaceSearch(searchStr: string): {
   };
 }
 
-export function BotSidebar(props: { readonly isElectron: boolean }) {
+export function BotSidebar(props: { readonly isElectron: boolean; readonly hidden?: boolean }) {
+  const hidden = props.hidden === true;
   const navigate = useNavigate();
   const router = useRouter();
   const location = useLocation({
@@ -98,6 +99,7 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds Cmd+1/Cmd+2 mode switch shortcuts while in Bot mode
   useEffect(() => {
+    if (hidden) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isAppModalPage(router.state.location.pathname)) return;
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing)
@@ -123,7 +125,7 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [navigate, router]);
+  }, [hidden, navigate, router]);
 
   const navigateSpace = (next: {
     channel?: string;
@@ -195,7 +197,7 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
     });
   };
 
-  const handleCreateChannel = (name: string) => {
+  const handleCreateChannel = (name: string, memberIds: ReadonlyArray<string>) => {
     if (isMock) {
       const id = `ch-${Date.now().toString(36)}`;
       updateMockSpace((current) => ({
@@ -205,7 +207,7 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
             id,
             kind: "channel",
             title: name,
-            members: [ME, ...current.assistants.slice(0, 2).map((a) => a.id)],
+            members: [ME, ...memberIds],
             lastAt: Date.now(),
             unread: 0,
           },
@@ -216,7 +218,7 @@ export function BotSidebar(props: { readonly isElectron: boolean }) {
       showUndoToast(`已创建频道「${name}」`);
       return;
     }
-    void botSpace.command({ type: "createChannel", name }).then((err) => {
+    void botSpace.command({ type: "createChannel", name, memberIds }).then((err) => {
       if (err !== null) showUndoToast(err);
       else showUndoToast(`已创建频道「${name}」`);
     });

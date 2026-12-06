@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { ThreadId } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { shortcutLabelForCommand } from "~/keybindings";
@@ -17,6 +18,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { AssistantsDrawer } from "./AssistantsDrawer";
+import { ChannelMediaDrawer } from "./ChannelMediaDrawer";
+import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
 import { MOCK_SESSIONS } from "./messengerMock";
 import { MessengerConversation } from "./MessengerConversation";
 import { SessionDrawer } from "./SessionDrawer";
@@ -27,7 +30,7 @@ import { FlashContext } from "./messengerContext";
 import { useNow } from "./messengerHooks";
 import {
   ME,
-  roomMessages,
+  roomLatestSeq,
   spaceTasks,
   splitAttachments,
   type MxActions,
@@ -53,6 +56,7 @@ export interface MessengerSearch {
   readonly thread?: number;
   readonly tasks?: "1";
   readonly settings?: "1";
+  readonly media?: "1";
   /** Opens the blank assistant form inside the settings drawer. */
   readonly create?: "assistant";
   readonly mock?: "1";
@@ -66,6 +70,7 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
       : {}),
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
+    ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
     ...(raw.create === "assistant" ? { create: "assistant" } : {}),
     // The router reads a bare number as a number, so `mock=1` arrives as `1`.
     ...(raw.mock === "1" || raw.mock === 1 ? { mock: "1" } : {}),
@@ -112,8 +117,9 @@ export function MessengerPage(props: {
   readonly search: MessengerSearch;
   readonly onSearch: (next: MessengerSearch) => void;
   readonly background?: boolean;
+  readonly hidden?: boolean;
 }) {
-  const { search, background = false } = props;
+  const { search, background = false, hidden = false } = props;
   const isMock = search.mock === "1";
   const botSpace = useBotSpace(!isMock);
   const openThread = useOpenThread();
@@ -145,8 +151,10 @@ export function MessengerPage(props: {
     | null
   >(null);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; at: number } | null>(null);
   const timers = useRef<number[]>([]);
+  const focusMessageRef = useRef<(seq: number) => void>(() => {});
 
   const liveTicking = isMock
     ? ui.mockSpace.messages.some((message) => message.state === "working")
@@ -183,6 +191,7 @@ export function MessengerPage(props: {
   const go = (next: MessengerSearch) => {
     setSessionTarget(null);
     setDrawerExpanded(false);
+    setSettingsAssistantId(null);
     if (next.channel) setLastRoomId(next.channel);
     props.onSearch({ ...(search.mock !== undefined ? { mock: search.mock } : {}), ...next });
   };
@@ -203,19 +212,31 @@ export function MessengerPage(props: {
     if (activeRoomId !== undefined) setLastRoomId(activeRoomId);
   }, [activeRoomId]);
 
-  const lastSeqInRoom =
-    space !== null && room !== undefined ? (roomMessages(space, room.id).at(-1)?.seq ?? 0) : 0;
+  const lastSeqInRoom = space !== null && room !== undefined ? roomLatestSeq(space, room.id) : 0;
 
   const lastReadRef = useRef<string>("");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the open channel read on the server when unread messages are viewed
   useEffect(() => {
-    if (background || isMock || room === undefined || room.unread === 0 || lastSeqInRoom === 0)
+    if (
+      background ||
+      hidden ||
+      isMock ||
+      room === undefined ||
+      room.unread === 0 ||
+      lastSeqInRoom === 0
+    )
       return;
     const key = `${room.id}:${lastSeqInRoom}`;
     if (lastReadRef.current === key) return;
     lastReadRef.current = key;
-    void botSpace.command({ type: "markRead", channelId: room.id, seq: lastSeqInRoom });
-  }, [background, isMock, room, lastSeqInRoom, botSpace]);
+    void botSpace
+      .command({ type: "markRead", channelId: room.id, seq: lastSeqInRoom })
+      .then((error) => {
+        if (error !== null && lastReadRef.current === key) {
+          lastReadRef.current = "";
+        }
+      });
+  }, [background, hidden, isMock, room, lastSeqInRoom, botSpace]);
 
   const root =
     space !== null && search.thread !== undefined
@@ -230,7 +251,9 @@ export function MessengerPage(props: {
         ? "tasks"
         : search.settings === "1"
           ? "settings"
-          : "none";
+          : search.media === "1"
+            ? "media"
+            : "none";
   const replyTo =
     space !== null && reply !== null && reply.room === room?.id && reply.seq !== null
       ? (space.messages.find((message) => message.seq === reply.seq) ?? null)
@@ -330,6 +353,10 @@ export function MessengerPage(props: {
     },
     openTasks() {
       go(room === undefined ? { tasks: "1" } : { channel: room.id, tasks: "1" });
+    },
+    openAssistantSettings(assistantId) {
+      go(room === undefined ? { settings: "1" } : { channel: room.id, settings: "1" });
+      setSettingsAssistantId(assistantId);
     },
     replyTo(roomId, seq) {
       setReply({ room: roomId, seq });
@@ -592,15 +619,78 @@ export function MessengerPage(props: {
         else flash("已彻底删除");
       });
     },
-    createChannel(name) {
+    createChannel(name, memberIds) {
       if (isMock) {
         flash("演示模式暂不支持新建频道");
         return;
       }
-      void botSpace.command({ type: "createChannel", name }).then((err) => {
-        if (err !== null) flash(err);
-        else flash(`已创建频道「${name}」`);
-      });
+      void botSpace
+        .command({
+          type: "createChannel",
+          name,
+          ...(memberIds !== undefined ? { memberIds } : {}),
+        })
+        .then((err) => {
+          if (err !== null) flash(err);
+          else flash(`已创建频道「${name}」`);
+        });
+    },
+    updateChannelMembers(roomId, memberIds) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          rooms: current.rooms.map((candidate) =>
+            candidate.id === roomId ? { ...candidate, members: [ME, ...memberIds] } : candidate,
+          ),
+        }));
+        flash("已更新频道助手");
+        return;
+      }
+      void botSpace
+        .command({
+          type: "updateChannel",
+          channelId: roomId,
+          memberIds,
+        })
+        .then((err) => {
+          if (err !== null) flash(err);
+          else flash("已更新频道助手");
+        });
+    },
+    updateChannel(roomId, patch) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          rooms: current.rooms.map((candidate) => {
+            if (candidate.id !== roomId) return candidate;
+            const { avatar: prevAvatar, ...withoutAvatar } = candidate;
+            const resolvedAvatar =
+              patch.avatar === undefined
+                ? prevAvatar
+                : patch.avatar === null
+                  ? undefined
+                  : patch.avatar;
+            return {
+              ...withoutAvatar,
+              ...(patch.name !== undefined ? { title: patch.name } : {}),
+              ...(resolvedAvatar !== undefined ? { avatar: resolvedAvatar } : {}),
+            };
+          }),
+        }));
+        flash("已更新频道设置");
+        return;
+      }
+      void botSpace
+        .command({
+          type: "updateChannel",
+          channelId: roomId,
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.avatar !== undefined ? { avatar: patch.avatar } : {}),
+        })
+        .then((err) => {
+          if (err !== null) flash(err);
+          else flash("已更新频道设置");
+        });
     },
     stopTurn(roomId, seq) {
       if (isMock) return;
@@ -635,10 +725,12 @@ export function MessengerPage(props: {
 
   return (
     <FlashContext.Provider value={flash}>
-      <SidebarInset className="h-dvh! min-h-0! overflow-hidden" inert={background}>
+      <SidebarInset
+        className={cn("h-dvh! min-h-0! overflow-hidden", hidden && "hidden")}
+        inert={background || hidden}
+      >
         <div
           className="mx-root"
-          data-mode-slide={ui.modeTransition?.dir}
           data-sidebar-collapsed={sidebar.state === "collapsed" ? "true" : undefined}
         >
           <div className="mx-desk">
@@ -660,6 +752,8 @@ export function MessengerPage(props: {
                 replyTo={replyTo}
                 tasksOpen={panel === "tasks"}
                 settingsOpen={panel === "settings"}
+                mediaOpen={panel === "media"}
+                hasDrawer={hasDrawer}
                 rightPanelOpen={globalRightPanelOpen}
                 showRightPanelToggle={!inlineRightPanelOpen && globalPanelRef !== null}
                 rightPanelShortcutLabel={rightPanelShortcutLabel}
@@ -670,6 +764,12 @@ export function MessengerPage(props: {
                     ? actions.closePanel()
                     : go({ channel: room.id, settings: "1" })
                 }
+                onToggleMedia={() =>
+                  panel === "media" ? actions.closePanel() : go({ channel: room.id, media: "1" })
+                }
+                onFocusMessageRef={(focus) => {
+                  focusMessageRef.current = focus;
+                }}
                 onToggleRightPanel={() => {
                   if (globalPanelRef) {
                     useRightPanelStore.getState().toggleVisibility(globalPanelRef);
@@ -734,17 +834,50 @@ export function MessengerPage(props: {
                   actions={actions}
                 />
               )}
-              {!showingSession && panel === "settings" && (
-                <AssistantsDrawer
+              {!showingSession && panel === "media" && (
+                <ChannelMediaDrawer
                   space={space}
-                  botSpace={botSpace}
-                  providers={providers}
-                  activeAssistantId={room.kind === "dm" ? room.assistantId : undefined}
-                  createAssistant={search.create === "assistant"}
-                  onLeaveCreate={() => go({ channel: room.id, settings: "1" })}
+                  room={room}
+                  environmentId={environmentId}
+                  userName="你"
+                  onJumpToMessage={(seq, thread) => {
+                    if (thread !== undefined) {
+                      actions.openThread(room.id, thread);
+                    } else {
+                      focusMessageRef.current(seq);
+                    }
+                  }}
                   onClose={actions.closePanel}
                 />
               )}
+              {!showingSession &&
+                panel === "settings" &&
+                (room.kind === "channel" &&
+                search.create !== "assistant" &&
+                settingsAssistantId === null ? (
+                  <ChannelSettingsDrawer
+                    space={space}
+                    room={room}
+                    onUpdateMembers={(roomId, memberIds) =>
+                      actions.updateChannelMembers?.(roomId, memberIds)
+                    }
+                    onUpdateChannel={(roomId, patch) => actions.updateChannel?.(roomId, patch)}
+                    onClose={actions.closePanel}
+                  />
+                ) : (
+                  <AssistantsDrawer
+                    key={settingsAssistantId ?? (room.kind === "dm" ? room.assistantId : "list")}
+                    space={space}
+                    botSpace={botSpace}
+                    providers={providers}
+                    activeAssistantId={
+                      settingsAssistantId ?? (room.kind === "dm" ? room.assistantId : undefined)
+                    }
+                    createAssistant={search.create === "assistant"}
+                    onLeaveCreate={() => go({ channel: room.id, settings: "1" })}
+                    onClose={actions.closePanel}
+                  />
+                ))}
             </div>
           </div>
           {toast !== null && (

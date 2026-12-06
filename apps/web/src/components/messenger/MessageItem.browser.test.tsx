@@ -61,6 +61,15 @@ const space: MxSpace = {
   now: 1_000,
 };
 
+const channel: MxRoom = {
+  id: "general",
+  kind: "channel",
+  title: "大厅",
+  members: [ME, assistant.id],
+  lastAt: 1_000,
+  unread: 0,
+};
+
 function makeActions(): MxActions {
   return {
     openRoom: vi.fn(),
@@ -74,6 +83,7 @@ function makeActions(): MxActions {
     send: vi.fn(),
     openSession: vi.fn(),
     openThreadSession: vi.fn(),
+    openAssistantSettings: vi.fn(),
     sendToSession: vi.fn(),
     recallMessage: vi.fn(),
     deleteMessage: vi.fn(),
@@ -128,6 +138,69 @@ it("shows new topic button and Mira-aligned vertical more menu", async () => {
   await userEvent.click(screen.getByRole("button", { name: "更多" }));
   await userEvent.click(page.getByRole("menuitem", { name: "彻底删除" }));
   expect(actions.deleteMessage).toHaveBeenCalledExactlyOnceWith("dm-lead", 12);
+});
+
+it("opens assistant settings on left-click and mentions on right-click in channels only", async () => {
+  const actions = makeActions();
+  const onMentionAssistant = vi.fn(() => true);
+  const channelSpace: MxSpace = { ...space, rooms: [...space.rooms, channel] };
+  const channelMessage: MxMessage = { ...message, roomId: channel.id };
+  await using channelScreen = await render(
+    <MessageItem
+      space={channelSpace}
+      sessions={[]}
+      message={channelMessage}
+      now={1_000}
+      userName="你"
+      actions={actions}
+      onOpenThread={vi.fn()}
+      onMentionAssistant={onMentionAssistant}
+    />,
+    { router: false },
+  );
+
+  const channelAvatar = channelScreen.container.querySelector(".mx-avatar-btn")!;
+  expect(channelAvatar.getAttribute("data-tip")).toBe("左键设置 · 右键 @主管");
+
+  await userEvent.click(channelAvatar);
+  expect(actions.openAssistantSettings).toHaveBeenCalledExactlyOnceWith(assistant.id);
+  expect(onMentionAssistant).not.toHaveBeenCalled();
+
+  channelAvatar.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  expect(onMentionAssistant).toHaveBeenCalledExactlyOnceWith(assistant.id);
+
+  await userEvent.click(channelScreen.getByRole("button", { name: "回复" }));
+  expect(actions.replyTo).toHaveBeenCalledExactlyOnceWith(channel.id, channelMessage.seq);
+  expect(onMentionAssistant).toHaveBeenCalledTimes(2);
+  expect(onMentionAssistant).toHaveBeenLastCalledWith(assistant.id);
+
+  // In DM rooms, left-click opens settings and neither right-click nor reply inserts @mention.
+  const dmActions = makeActions();
+  const dmMention = vi.fn(() => true);
+  await using dmScreen = await render(
+    <MessageItem
+      space={space}
+      sessions={[]}
+      message={message}
+      now={1_000}
+      userName="你"
+      actions={dmActions}
+      onOpenThread={vi.fn()}
+      onMentionAssistant={dmMention}
+    />,
+    { router: false },
+  );
+
+  const dmAvatar = dmScreen.container.querySelector(".mx-avatar-btn")!;
+  expect(dmAvatar.getAttribute("data-tip")).toBe("点击打开 主管 设置");
+
+  await userEvent.click(dmAvatar);
+  expect(dmActions.openAssistantSettings).toHaveBeenCalledExactlyOnceWith(assistant.id);
+
+  dmAvatar.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await userEvent.click(dmScreen.getByRole("button", { name: "回复" }));
+  expect(dmActions.replyTo).toHaveBeenCalledExactlyOnceWith("dm-lead", message.seq);
+  expect(dmMention).not.toHaveBeenCalled();
 });
 
 const ENVIRONMENT_ID = EnvironmentId.make("env-bot");
@@ -267,4 +340,166 @@ it("opens an absolute link in the global right panel when the message has no ses
       globalRightPanelRef(ENVIRONMENT_ID),
     ),
   ).toMatchObject({ kind: "file", relativePath: "/site/public/index.html" });
+});
+
+it("keeps own-message avatar to the right of the bubble without overlapping when focus rail is inline", async () => {
+  const ownMessage: MxMessage = {
+    seq: 14,
+    roomId: "dm-lead",
+    by: ME,
+    at: 2_000,
+    text: "你好",
+    kind: "text",
+  };
+  const actions = makeActions();
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 1200, height: 600 }}>
+      <div className="mx-conv-main" data-focus-inline="true" style={{ width: 1200, height: 600 }}>
+        <div className="mx-scroll-wrap">
+          <div className="mx-scroll">
+            <div className="mx-scroll-inner">
+              <MessageItem
+                space={space}
+                message={message}
+                now={2_000}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+              <MessageItem
+                space={space}
+                message={ownMessage}
+                now={2_000}
+                userName="你"
+                actions={actions}
+                onOpenThread={vi.fn()}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const convMain = screen.container.querySelector(".mx-conv-main")!;
+  const otherMsg = screen.container.querySelector('[data-chat-msg="12"]')!;
+  const ownMsg = screen.container.querySelector('[data-chat-msg="14"]')!;
+
+  const convRect = convMain.getBoundingClientRect();
+  const otherGutter = otherMsg.querySelector(".mx-gutter")!.getBoundingClientRect();
+  const otherBody = otherMsg.querySelector(".mx-body")!.getBoundingClientRect();
+  const ownGutter = ownMsg.querySelector(".mx-gutter")!.getBoundingClientRect();
+  const ownBody = ownMsg.querySelector(".mx-body")!.getBoundingClientRect();
+  const ownBubble = ownMsg.querySelector(".mx-bubble")!.getBoundingClientRect();
+
+  expect(otherGutter.left).toBeGreaterThanOrEqual(convRect.left);
+  expect(otherGutter.right).toBeLessThan(otherBody.left);
+
+  expect(ownBody.right).toBeLessThan(ownGutter.left);
+  expect(ownBubble.right).toBeLessThan(ownGutter.left);
+  expect(ownGutter.right).toBeLessThan(convRect.right - 292);
+});
+
+it("lets bubbles fill narrow streams and floats hover actions over the top-right corner", async () => {
+  const longMessage: MxMessage = {
+    seq: 15,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "这是一段足够长的回复内容，在窄面板里不应该为了右侧悬浮操作栏而把气泡挤压得很窄，而是应该占满可用宽度。",
+    kind: "answer",
+  };
+  const actions = makeActions();
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 420, height: 600 }}>
+      <div className="mx-scroll-wrap" style={{ width: 420, height: 600 }}>
+        <div className="mx-scroll" style={{ width: 420, height: 600 }}>
+          <div className="mx-scroll-inner">
+            <MessageItem
+              space={space}
+              message={longMessage}
+              now={2_000}
+              userName="你"
+              actions={actions}
+              inThread
+              onOpenThread={vi.fn()}
+            />
+          </div>
+        </div>
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const scrollRect = screen.container.querySelector(".mx-scroll")!.getBoundingClientRect();
+  const msg = screen.container.querySelector('[data-chat-msg="15"]')!;
+  const bodyRect = msg.querySelector(".mx-body")!.getBoundingClientRect();
+  const bubbleRect = msg.querySelector(".mx-bubble")!.getBoundingClientRect();
+  const actsRect = msg.querySelector(".mx-acts")!.getBoundingClientRect();
+
+  // Bubble uses nearly the full body width instead of reserving 132px for the hover bar.
+  expect(bubbleRect.width).toBeGreaterThan(bodyRect.width - 4);
+  // Hover bar floats over the top-right corner of the message instead of sitting beside the bubble.
+  expect(actsRect.right).toBeLessThanOrEqual(scrollRect.right);
+  expect(Math.abs(actsRect.right - bodyRect.right)).toBeLessThanOrEqual(2);
+  expect(actsRect.top).toBeLessThan(bubbleRect.top);
+});
+
+it("renders aggregated stall digest messages as a single interactive card", async () => {
+  const actions = makeActions();
+  const digestMessage: MxMessage = {
+    seq: 30,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "【停顿提醒】以下 2 项事项需要留意",
+    kind: "text",
+    digest: {
+      kind: "stall",
+      title: "停顿提醒",
+      summary: "有 2 项事项等待处理",
+      items: [
+        {
+          title: "命令确认：df -h",
+          detail: "小主 等待确认",
+          meta: "已等 2 小时",
+          tone: "warn",
+          assistantId: "lead",
+          channelId: "dm-lead",
+          seq: 12,
+        },
+        {
+          title: "发布评审",
+          detail: "任务等你拍板",
+          meta: "已等 3 小时",
+          tone: "warn",
+          channelId: "dm-lead",
+        },
+      ],
+    },
+  };
+
+  await using screen = await render(
+    <MessageItem
+      space={space}
+      message={digestMessage}
+      now={2_000}
+      userName="你"
+      actions={actions}
+      onOpenThread={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  expect(screen.container.querySelector(".mx-digest")).not.toBeNull();
+  expect(screen.container.querySelector(".mx-bubble")).toBeNull();
+  expect(screen.getByText("停顿提醒")).toBeTruthy();
+  expect(screen.getByText("2 项")).toBeTruthy();
+  expect(screen.getByText("命令确认：df -h")).toBeTruthy();
+
+  await userEvent.click(screen.getByRole("button", { name: /命令确认：df -h/ }));
+  expect(actions.openRoom).toHaveBeenCalledWith("dm-lead");
 });

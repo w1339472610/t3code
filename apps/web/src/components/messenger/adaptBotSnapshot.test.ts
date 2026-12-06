@@ -180,4 +180,60 @@ describe("adaptBotSnapshot", () => {
     expect(read.rooms[0]).not.toHaveProperty("unreadWrapAsk");
     expect(read.messages[3]?.wrapAsk).toBe("查一下");
   });
+
+  it("projects channel memberIds into room.members and ignores unknown assistant ids", () => {
+    const snapshot: BotSnapshot = {
+      seq: 1,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          tagline: "派活",
+          job: "",
+          canDispatch: true,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+        {
+          id: "dev",
+          name: "开发助手",
+          tagline: "写代码",
+          job: "",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+      ],
+      channels: [
+        {
+          id: "general",
+          name: "大厅",
+          kind: "channel",
+          createdAt: "2026-12-05T03:00:00.000Z",
+        },
+        {
+          id: "c-custom",
+          name: "专项",
+          kind: "channel",
+          memberIds: ["lead", "deleted-id"],
+          avatar: { kind: "emoji", emoji: "🚀", ink: "#9a74f7" },
+          createdAt: "2026-12-05T03:00:00.000Z",
+        },
+      ],
+      messages: [],
+      tasks: [],
+      inbox: [],
+      bindings: [],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-05T03:02:00.000Z"));
+    expect(space.rooms[0]?.members).toEqual([ME, "lead", "dev"]);
+    expect(space.rooms[0]?.avatar).toBeUndefined();
+    expect(space.rooms[1]?.members).toEqual([ME, "lead"]);
+    expect(space.rooms[1]?.avatar).toEqual({ kind: "emoji", emoji: "🚀", ink: "#9a74f7" });
+  });
 });

@@ -65,3 +65,42 @@ it.effect("answers only the main window's top frame", () =>
     });
   }),
 );
+
+it.effect("allows explicit methods to use their own sender guard", () =>
+  Effect.gen(function* () {
+    const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
+    const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
+    const ipc = yield* DesktopIpc.DesktopIpc.pipe(
+      Effect.provide(
+        DesktopIpc.layer({
+          removeHandler: (channel) => void invoke.delete(channel),
+          handle: (channel, listener) => void invoke.set(channel, listener),
+          removeAllListeners: (channel) => void sync.delete(channel),
+          on: (channel, listener) => void sync.set(channel, listener),
+        }).pipe(
+          Layer.provide(
+            Layer.mock(ElectronWindow.ElectronWindow, {
+              main: Effect.succeedSome({
+                webContents: { id: 1, mainFrame: {} },
+              } as unknown as Electron.BrowserWindow),
+            }),
+          ),
+        ),
+      ),
+    );
+    yield* ipc.handle(
+      DesktopIpc.makeIpcMethod({
+        channel: "custom-sender",
+        skipMainSenderGuard: true,
+        payload: Schema.Void,
+        result: Schema.Number,
+        handler: (_input, event) => Effect.succeed(event?.sender.id ?? 0),
+      }),
+    );
+
+    const senderId = yield* Effect.promise(
+      () => invoke.get("custom-sender")!({ sender: { id: 7 } }, undefined) as Promise<number>,
+    );
+    assert.strictEqual(senderId, 7);
+  }),
+);

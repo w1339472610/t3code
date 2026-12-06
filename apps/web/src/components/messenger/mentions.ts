@@ -1,9 +1,18 @@
 import { BOT_REF_KEYWORDS, botRefKey, botRefTitle } from "@t3tools/shared/botMentions";
+import { formatBytes } from "~/lib/formatBytes";
 
-import { TASK_WORDS, type MxAssistant, type MxSession, type MxTask } from "./messengerModel";
+import { collectChannelMedia, type ChannelFileItem } from "./channelMedia";
+import {
+  TASK_WORDS,
+  type MxAssistant,
+  type MxRoom,
+  type MxSession,
+  type MxSpace,
+  type MxTask,
+} from "./messengerModel";
 
-/** What someone can `@` in the picker: an assistant by name, a T3 session, or a topic by its title. */
-export type MentionKind = "assistant" | "session" | "topic";
+/** What someone can `@` in the picker: an assistant, a T3 session, a topic, or a document. */
+export type MentionKind = "assistant" | "session" | "topic" | "file";
 
 /** A tab of the picker: everything, or one kind. */
 export type MentionScope = "all" | MentionKind;
@@ -13,12 +22,18 @@ export const MENTION_KIND_WORDS: Record<MentionScope, string> = {
   assistant: "助手",
   session: BOT_REF_KEYWORDS.session,
   topic: BOT_REF_KEYWORDS.topic,
+  file: "文档",
 };
 
 /** How many of a kind the 全部 view shows before its `全部 N ›` link. */
-const SECTION_CAP: Record<MentionKind, number> = { assistant: 4, session: 3, topic: 3 };
+const SECTION_CAP: Record<MentionKind, number> = {
+  assistant: 4,
+  session: 3,
+  topic: 3,
+  file: 4,
+};
 
-const KIND_ORDER: ReadonlyArray<MentionKind> = ["assistant", "session", "topic"];
+const KIND_ORDER: ReadonlyArray<MentionKind> = ["assistant", "session", "topic", "file"];
 
 export interface MentionItem {
   readonly kind: MentionKind;
@@ -93,9 +108,54 @@ export function topicMentions(tasks: ReadonlyArray<{ readonly task: MxTask }>): 
     kind: "topic" as const,
     id: task.id,
     title: task.title,
-    note: task.archived === true ? "已归档" : TASK_WORDS[task.status],
+    note: task.archived === true ? "已收尾" : TASK_WORDS[task.status],
     insert: `@${BOT_REF_KEYWORDS.topic}[${botRefTitle(task.title)}]`,
   }));
+}
+
+/**
+ * Documents someone can `@` here: every file from the current room (main flow + sub-threads),
+ * plus when chatting with a specific assistant (DM), documents that assistant produced in other rooms.
+ */
+export function fileMentions(space: MxSpace, room: MxRoom): MentionItem[] {
+  const items: MentionItem[] = [];
+  const seen = new Set<string>();
+
+  const push = (file: ChannelFileItem, sourceRoomTitle?: string) => {
+    const rawRef = file.kind === "local" ? file.path : file.name;
+    const dedupeKey =
+      file.kind === "local" ? `path:${botRefKey(file.path)}` : `att:${file.attachment.id}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+
+    const baseNote = file.kind === "local" ? file.displayPath : formatBytes(file.sizeBytes);
+    const note = sourceRoomTitle !== undefined ? `${sourceRoomTitle} · ${baseNote}` : baseNote;
+
+    items.push({
+      kind: "file",
+      id: dedupeKey,
+      title: file.name,
+      note,
+      insert: `@${BOT_REF_KEYWORDS.file}[${botRefTitle(rawRef)}]`,
+    });
+  };
+
+  for (const file of collectChannelMedia(space, room.id).files) {
+    push(file);
+  }
+
+  if (room.kind === "dm" && room.assistantId !== undefined) {
+    for (const other of space.rooms) {
+      if (other.id === room.id) continue;
+      for (const file of collectChannelMedia(space, other.id).files) {
+        if (file.by === room.assistantId) {
+          push(file, other.title);
+        }
+      }
+    }
+  }
+
+  return items;
 }
 
 /** Keeps the first item of each key, in the order given. */
@@ -117,9 +177,13 @@ export function matchMentions(
   const needle = query.trim().toLowerCase();
   if (needle === "") return items;
   return items
-    .filter((item) =>
-      `${MENTION_KIND_WORDS[item.kind]} ${item.title}`.toLowerCase().includes(needle),
-    )
+    .filter((item) => {
+      const kindExtra = item.kind === "file" ? ` ${BOT_REF_KEYWORDS.file}` : "";
+      const noteText = item.kind === "file" && item.note !== undefined ? ` ${item.note}` : "";
+      return `${MENTION_KIND_WORDS[item.kind]}${kindExtra} ${item.title}${noteText}`
+        .toLowerCase()
+        .includes(needle);
+    })
     .toSorted(
       (left, right) =>
         Number(!left.title.toLowerCase().startsWith(needle)) -

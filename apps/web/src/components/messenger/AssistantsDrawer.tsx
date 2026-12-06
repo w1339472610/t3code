@@ -2,19 +2,22 @@ import type {
   BotAssistant,
   BotBinding,
   BotChannel,
+  BotRoutine,
   RuntimeMode,
   ServerProvider,
 } from "@t3tools/contracts";
 import {
   ArrowLeftRightIcon,
+  BellIcon,
+  BotIcon,
   BrainIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CpuIcon,
   ExternalLinkIcon,
   FileTextIcon,
   FolderCogIcon,
   PencilIcon,
+  PlugIcon,
   PlusIcon,
   SaveIcon,
   SettingsIcon,
@@ -25,6 +28,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   type AssistantSubpage,
   JobSubpage,
@@ -33,6 +37,12 @@ import {
   RulesSubpage,
   WorkspaceDispatchSubpage,
 } from "./AssistantSubpages";
+import {
+  BotRoutinesTab,
+  ProactiveSubpage,
+  proactiveSummary,
+  RoutineEditorSubpage,
+} from "./BotProactiveSubpages";
 import { AssistantFace, BotFace } from "./Faces";
 import { FeishuBotPanel, feishuStatusSummary } from "./FeishuBotPanel";
 import { useFlash } from "./messengerContext";
@@ -54,7 +64,7 @@ const RUNTIME_MODE_WORD: Record<RuntimeMode, string> = {
 };
 const FOLLOW_DEFAULT = "__default__";
 
-type RootTab = "detail" | "connect" | "sessions";
+type RootTab = "detail" | "routines" | "sessions";
 
 function blankAssistant(): BotAssistant {
   return {
@@ -98,6 +108,7 @@ function AssistantEditor(props: {
   );
   const [tab, setTab] = useState<RootTab>("detail");
   const [subpage, setSubpage] = useState<AssistantSubpage | null>(() => (isNew ? "profile" : null));
+  const [editingRoutine, setEditingRoutine] = useState<BotRoutine | null>(null);
   const [saving, setSaving] = useState(false);
   const [savingNotes, setSavingNotes] = useState(false);
 
@@ -112,7 +123,18 @@ function AssistantEditor(props: {
   const idOkay = /^[a-zA-Z0-9_-]{1,64}$/.test(draft.id);
   const canSave = name !== "" && idOkay && (isNew || draft.id === base.id);
   const ownBindings = props.bindings.filter((binding) => binding.assistantId === draft.id);
+  const ownRoutines = (props.botSpace.snapshot?.routines ?? []).filter(
+    (routine) => routine.assistantId === draft.id,
+  );
+  const activeRoutinesCount = ownRoutines.filter((routine) => routine.enabled).length;
   const rulesCount = (draft.ways?.length ?? 0) + (draft.rules?.length ?? 0);
+  const feishu = props.botSpace.snapshot?.feishu;
+  const feishuLabel =
+    feishu?.configured && feishu.assistantId === draft.id
+      ? `飞书 · ${feishuStatusSummary(feishu)}`
+      : feishu?.configured
+        ? "飞书（已绑其他助手）"
+        : "未接入";
 
   const set = <Key extends keyof BotAssistant>(key: Key, value: BotAssistant[Key]) =>
     setDraft((current) => {
@@ -167,9 +189,16 @@ function AssistantEditor(props: {
     <>
       <div className="mx-botset-top">
         {subpage !== null && (
-          <button type="button" className="mx-botset-back" onClick={() => setSubpage(null)}>
+          <button
+            type="button"
+            className="mx-botset-back"
+            onClick={() => {
+              setSubpage(null);
+              setEditingRoutine(null);
+            }}
+          >
             <ChevronLeftIcon style={{ width: 14, height: 14 }} />
-            <span>详情</span>
+            <span>{subpage === "routine-edit" ? "例行" : "详情"}</span>
           </button>
         )}
         <div className="mx-botset-circles">
@@ -244,10 +273,11 @@ function AssistantEditor(props: {
                 <button
                   type="button"
                   className="mx-botset-pill"
-                  data-on={tab === "connect"}
-                  onClick={() => setTab("connect")}
+                  data-on={tab === "routines"}
+                  onClick={() => setTab("routines")}
                 >
-                  接入
+                  <span>例行</span>
+                  {activeRoutinesCount > 0 && <span className="mx-botset-pill-dot" />}
                 </button>
               )}
               {!isNew && (
@@ -265,7 +295,19 @@ function AssistantEditor(props: {
             {tab === "detail" && (
               <div className="mx-botset-rows">
                 <div className="mx-botset-row mx-botset-row-static">
-                  <CpuIcon className="mx-botset-ic" />
+                  {provider !== undefined ? (
+                    <ProviderInstanceIcon
+                      driverKind={provider.driver}
+                      displayName={provider.displayName ?? provider.instanceId}
+                      accentColor={provider.accentColor}
+                      acpRegistryIconUrl={provider.iconUrl}
+                      className="mx-botset-ic"
+                      iconClassName="size-4"
+                      indicatorBackground="var(--mx-panel)"
+                    />
+                  ) : (
+                    <BotIcon className="mx-botset-ic" />
+                  )}
                   <span className="mx-botset-lbl">模型提供方</span>
                   <select
                     className="mx-botset-sel"
@@ -299,7 +341,15 @@ function AssistantEditor(props: {
 
                 {provider !== undefined && selection !== null && (
                   <div className="mx-botset-row mx-botset-row-static">
-                    <CpuIcon className="mx-botset-ic" style={{ opacity: 0.45 }} />
+                    <ProviderInstanceIcon
+                      driverKind={provider.driver}
+                      displayName={provider.displayName ?? provider.instanceId}
+                      accentColor={provider.accentColor}
+                      acpRegistryIconUrl={provider.iconUrl}
+                      className="mx-botset-ic"
+                      iconClassName="size-4"
+                      indicatorBackground="var(--mx-panel)"
+                    />
                     <span className="mx-botset-lbl">模型</span>
                     <select
                       className="mx-botset-sel"
@@ -371,6 +421,21 @@ function AssistantEditor(props: {
                   </button>
                 )}
 
+                {!isNew && (
+                  <button
+                    type="button"
+                    className="mx-botset-row"
+                    onClick={() => setSubpage("proactive")}
+                  >
+                    <BellIcon className="mx-botset-ic" />
+                    <span className="mx-botset-lbl">主动提醒与任务接管</span>
+                    <span className="mx-botset-val">
+                      {proactiveSummary(props.botSpace.snapshot?.proactive)}
+                    </span>
+                    <ChevronRightIcon className="mx-botset-chev" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   className="mx-botset-row"
@@ -381,15 +446,35 @@ function AssistantEditor(props: {
                   <span className="mx-botset-val">{dispatchSummary(draft)}</span>
                   <ChevronRightIcon className="mx-botset-chev" />
                 </button>
+
+                {!isNew && (
+                  <button
+                    type="button"
+                    className="mx-botset-row"
+                    onClick={() => setSubpage("connect")}
+                  >
+                    <PlugIcon className="mx-botset-ic" />
+                    <span className="mx-botset-lbl">外部接入</span>
+                    <span className="mx-botset-val">{feishuLabel}</span>
+                    <ChevronRightIcon className="mx-botset-chev" />
+                  </button>
+                )}
               </div>
             )}
 
-            {tab === "connect" && !isNew && (
-              <FeishuBotPanel
-                botSpace={props.botSpace}
+            {tab === "routines" && !isNew && (
+              <BotRoutinesTab
                 assistantId={base.id}
-                assistants={props.assistants}
-                feishu={props.botSpace.snapshot?.feishu}
+                botSpace={props.botSpace}
+                channels={props.channels}
+                onCreate={() => {
+                  setEditingRoutine(null);
+                  setSubpage("routine-edit");
+                }}
+                onEdit={(routine) => {
+                  setEditingRoutine(routine);
+                  setSubpage("routine-edit");
+                }}
               />
             )}
 
@@ -433,6 +518,27 @@ function AssistantEditor(props: {
             onChange={setNotesRaw}
             onSaveNotes={() => void saveNotes()}
           />
+        ) : subpage === "proactive" ? (
+          <ProactiveSubpage botSpace={props.botSpace} providers={props.providers} />
+        ) : subpage === "connect" && !isNew ? (
+          <FeishuBotPanel
+            botSpace={props.botSpace}
+            assistantId={base.id}
+            assistants={props.assistants}
+            feishu={props.botSpace.snapshot?.feishu}
+          />
+        ) : subpage === "routine-edit" && !isNew ? (
+          <RoutineEditorSubpage
+            assistantId={base.id}
+            routine={editingRoutine}
+            channels={props.channels}
+            botSpace={props.botSpace}
+            onDone={() => {
+              setEditingRoutine(null);
+              setSubpage(null);
+              setTab("routines");
+            }}
+          />
         ) : (
           <WorkspaceDispatchSubpage
             draft={draft}
@@ -443,26 +549,28 @@ function AssistantEditor(props: {
         )}
       </div>
 
-      <div className="mx-botset-foot">
-        <div>
-          {!isNew && base.builtin !== true && (
-            <button type="button" className="mx-head-btn" onClick={() => void remove()}>
-              <TrashIcon style={{ width: 13, height: 13 }} />
-              删除
-            </button>
-          )}
+      {subpage !== "proactive" && subpage !== "connect" && subpage !== "routine-edit" && (
+        <div className="mx-botset-foot">
+          <div>
+            {!isNew && base.builtin !== true && (
+              <button type="button" className="mx-head-btn" onClick={() => void remove()}>
+                <TrashIcon style={{ width: 13, height: 13 }} />
+                删除
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="mx-head-btn"
+            data-on
+            disabled={!canSave || saving}
+            onClick={() => void save()}
+          >
+            <SaveIcon style={{ width: 13, height: 13 }} />
+            {saving ? "保存中…" : "保存"}
+          </button>
         </div>
-        <button
-          type="button"
-          className="mx-head-btn"
-          data-on
-          disabled={!canSave || saving}
-          onClick={() => void save()}
-        >
-          <SaveIcon style={{ width: 13, height: 13 }} />
-          {saving ? "保存中…" : "保存"}
-        </button>
-      </div>
+      )}
     </>
   );
 }

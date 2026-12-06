@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ME, spaceTasks, type MxSpace, type MxTask } from "./messengerModel";
+import { ME, roomLatestSeq, spaceTasks, type MxSpace, type MxTask } from "./messengerModel";
 
 describe("spaceTasks", () => {
   it("roots a task at its dispatch card, not at the report echoed to the main flow", () => {
@@ -60,5 +60,26 @@ describe("spaceTasks", () => {
     };
 
     expect(spaceTasks(space)).toEqual([{ task, recordSeq: 2 }]);
+  });
+});
+
+describe("roomLatestSeq", () => {
+  it("includes thread replies newer than the latest top-level message in the room", () => {
+    const space: MxSpace = {
+      assistants: [],
+      rooms: [
+        { id: "c-1", kind: "channel", title: "哈哈", members: [ME, "lead"], lastAt: 0, unread: 1 },
+      ],
+      messages: [
+        { seq: 10, roomId: "c-1", by: ME, at: 0, text: "@主管 你好", kind: "text" },
+        { seq: 11, roomId: "c-1", by: "lead", at: 0, text: "你好！", kind: "text" },
+        { seq: 12, roomId: "c-1", by: "lead", at: 0, text: "补充回复", kind: "text", thread: 11 },
+        { seq: 99, roomId: "c-2", by: "lead", at: 0, text: "其他频道", kind: "text" },
+      ],
+      now: 0,
+    };
+
+    expect(roomLatestSeq(space, "c-1")).toBe(12);
+    expect(roomLatestSeq(space, "c-empty")).toBe(0);
   });
 });

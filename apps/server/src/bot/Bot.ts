@@ -1,12 +1,17 @@
 import {
   type BotAssistant,
   type BotBinding,
+  type BotChannel,
+  type BotChannelAvatar,
   type BotChoiceOption,
   type BotCommand,
+  type BotDigestCard,
   BotError,
   type BotAssistantId,
+  type BotFileRef,
   type BotInboxItem,
   type BotMessage,
+  type BotRoutine,
   type BotSnapshot,
   type BotTask,
   type BotWorkStep,
@@ -42,6 +47,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -85,6 +91,26 @@ import {
   type BotReference,
 } from "./prompt.ts";
 import { makeFeishuBridge, type FeishuBridge } from "./feishu/bridge.ts";
+import {
+  buildBriefingDigestCard,
+  buildRoutinePrompt,
+  buildStallDigestCard,
+  DEFAULT_BOT_PROACTIVE_CONFIG,
+  detectStalledItems,
+  formatBriefingMessage,
+  formatRoutineSchedule,
+  formatStallDigestText,
+  isBriefingDue,
+  isInQuietHours,
+  isQuietNoUpdateAnswer,
+  isRecoverableInterruption,
+  isRoutineDue,
+  localDateKey,
+  normalizeProactiveConfig,
+  routineFromInput,
+  ROUTINE_STATUS_WORD,
+  type RoutineDraftInput,
+} from "./proactive.ts";
 import { type BotLogEntry, type BotStoredState, makeBotStore } from "./store.ts";
 
 const MAX_SNAPSHOT_MESSAGES_PER_CHANNEL = 300;
@@ -281,6 +307,16 @@ const withoutEndedAt = (task: BotTask): BotTask => {
 const findMessage = (state: StoredState, channelId: string, seq: number) =>
   state.messages.find((message) => message.channelId === channelId && message.seq === seq);
 
+/** Assistants participating in a channel; legacy channels without `memberIds` include all assistants. */
+function channelAssistants(state: StoredState, channel: BotChannel): ReadonlyArray<BotAssistant> {
+  if (channel.kind === "dm" && channel.assistantId !== undefined) {
+    return state.assistants.filter((assistant) => assistant.id === channel.assistantId);
+  }
+  if (channel.memberIds === undefined) return state.assistants;
+  const allowed = new Set(channel.memberIds);
+  return state.assistants.filter((assistant) => allowed.has(assistant.id));
+}
+
 /** By id or name, as an agent might write it, with or without the `@`. */
 function resolveAssistant(assistants: ReadonlyArray<BotAssistant>, word: string | undefined) {
   const needle = word?.trim().replace(/^@/, "");
@@ -328,10 +364,34 @@ export function turnOutcome(items: ReadonlyArray<OrchestrationV2TurnItem>) {
     return last < 0 ? text : text.slice(last + 2);
   };
   const error = ordered.findLast((item) => item.type === "error");
+  const seenFiles = new Set<string>();
+  const files: BotFileRef[] = [];
+  const pushFile = (rawPath: string) => {
+    const cleaned = rawPath.trim();
+    if (cleaned === "" || seenFiles.has(cleaned)) return;
+    seenFiles.add(cleaned);
+    const name = cleaned.split(/[\\/]/).pop();
+    files.push({
+      path: cleaned,
+      ...(name !== undefined && name !== "" ? { name } : {}),
+    });
+  };
+  for (const item of ordered) {
+    if (item.type !== "file_change" || item.status === "failed") continue;
+    if (item.changes !== undefined && item.changes.length > 0) {
+      for (const change of item.changes) {
+        if (/^del(ete)?/i.test(change.operation)) continue;
+        pushFile(change.path);
+      }
+    } else {
+      pushFile(item.fileName);
+    }
+  }
   return {
     // A turn that ended on a tool call has no closing words; what it said last before is the answer.
     text: words(ordered.slice(lastTool + 1)) || closing(words(ordered)),
     error: error?.type === "error" ? error.failure.message : undefined,
+    files,
   };
 }
 
@@ -431,6 +491,15 @@ export class Bot extends Context.Service<
       threadId: string,
       name: string,
     ) => Effect.Effect<string, BotError>;
+    readonly routinesText: (threadId: string) => Effect.Effect<string, BotError>;
+    readonly saveRoutineFromThread: (
+      threadId: string,
+      input: RoutineDraftInput,
+    ) => Effect.Effect<string, BotError>;
+    readonly deleteRoutineFromThread: (
+      threadId: string,
+      routine: string,
+    ) => Effect.Effect<string, BotError>;
   }
 >()("t3/bot/Bot") {}
 
@@ -525,6 +594,8 @@ const make = Effect.gen(function* () {
     bindings: {},
     tasks: [],
     inbox: [],
+    proactive: { ...DEFAULT_BOT_PROACTIVE_CONFIG },
+    routines: [],
   });
 
   const load = Effect.gen(function* () {
@@ -644,6 +715,8 @@ const make = Effect.gen(function* () {
       bindings: Object.values(state.bindings),
       notes: Object.fromEntries(notesCache),
       ...(feishuBridge ? { feishu: feishuBridge.getState() } : {}),
+      proactive: normalizeProactiveConfig(state.proactive),
+      routines: [...(state.routines ?? [])],
     };
   };
 
@@ -701,7 +774,9 @@ const make = Effect.gen(function* () {
       prev.channels !== next.channels ||
       prev.bindings !== next.bindings ||
       prev.tasks !== next.tasks ||
-      prev.inbox !== next.inbox;
+      prev.inbox !== next.inbox ||
+      prev.proactive !== next.proactive ||
+      prev.routines !== next.routines;
     if (metaChanged) {
       yield* store.saveMeta(next);
     }
@@ -1006,6 +1081,7 @@ const make = Effect.gen(function* () {
       readonly tookMs?: number;
       readonly trail?: ReadonlyArray<BotWorkStep>;
       readonly liveCardSeq?: number;
+      readonly files?: ReadonlyArray<BotFileRef>;
     },
   ): TurnEffect {
     const state = yield* Ref.get(stateRef);
@@ -1050,6 +1126,9 @@ const make = Effect.gen(function* () {
           ? patchMessage(settled, task.channelId, liveCard.seq, (message) => ({
               ...message,
               text: fullText,
+              ...(meta?.files !== undefined && meta.files.length > 0
+                ? { files: [...meta.files] }
+                : {}),
               card: {
                 kind: "task-result",
                 state: outcome === "done" ? "done" : "failed",
@@ -1071,6 +1150,9 @@ const make = Effect.gen(function* () {
                 thread: task.recordSeq,
                 replyTo: task.answerSeq ?? task.recordSeq,
                 mentions: [],
+                ...(meta?.files !== undefined && meta.files.length > 0
+                  ? { files: [...meta.files] }
+                  : {}),
                 card: {
                   kind: "task-result",
                   state: outcome === "done" ? "done" : "failed",
@@ -1158,6 +1240,9 @@ const make = Effect.gen(function* () {
       yield* refreshNoteCache(requester.id);
     }
     yield* drainQueuedTasks(doer.id).pipe(Effect.forkDetach);
+    if (outcome === "failed") {
+      yield* handleInterruptedTask(taskId, detail).pipe(Effect.forkDetach);
+    }
   });
 
   /** The turn ended: its answer, or how it fell short, goes to the card the channel is watching. */
@@ -1178,6 +1263,28 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.option);
     const outcome = turnOutcome(Option.isSome(records) ? records.value.turnItems : []);
+    const stateForFiles = yield* Ref.get(stateRef);
+    const turnAssistantId =
+      turn.taskId !== undefined
+        ? stateForFiles.tasks.find((task) => task.id === turn.taskId)?.doerId
+        : Object.values(stateForFiles.bindings).find(
+            (binding) => binding.threadId === turn.threadId,
+          )?.assistantId;
+    const turnAssistant =
+      turnAssistantId === undefined
+        ? undefined
+        : stateForFiles.assistants.find((a) => a.id === turnAssistantId);
+    const workspaceRoot =
+      turnAssistant !== undefined && turnAssistant.workspaceRoot.trim() !== ""
+        ? turnAssistant.workspaceRoot.trim()
+        : undefined;
+    const files: ReadonlyArray<BotFileRef> = outcome.files.map((file) =>
+      workspaceRoot !== undefined &&
+      !file.path.startsWith("/") &&
+      !/^[a-zA-Z]:[\\/]/.test(file.path)
+        ? { ...file, workspace: workspaceRoot }
+        : file,
+    );
     const ok = run !== null && run.status === "completed";
     const why =
       run === null
@@ -1188,6 +1295,7 @@ const make = Effect.gen(function* () {
         tookMs,
         trail: finalTrail,
         liveCardSeq: turn.cardSeq,
+        ...(files.length > 0 ? { files } : {}),
       });
       yield* drainPendingBatch(turn.threadId).pipe(Effect.forkDetach);
       return;
@@ -1219,6 +1327,7 @@ const make = Effect.gen(function* () {
           patchMessage(state, turn.channelId, turn.cardSeq, (message) => ({
             ...message,
             text,
+            ...(files.length > 0 ? { files: [...files] } : {}),
             ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
             card: {
               kind: "answer",
@@ -1255,11 +1364,9 @@ const make = Effect.gen(function* () {
               turn.taskId === undefined
                 ? undefined
                 : latestState.tasks.find((candidate) => candidate.id === turn.taskId);
+            const ctx = contextOf(latestState, turn.threadId);
             const speakerId =
-              (task?.doerId ?? contextOf(latestState, turn.threadId)?.kind === "channel")
-                ? ((contextOf(latestState, turn.threadId) as { speaker?: BotAssistant }).speaker
-                    ?.id ?? "host")
-                : "host";
+              task?.doerId ?? (ctx?.kind === "channel" ? (ctx.speaker?.id ?? "host") : "host");
             yield* post({
               channelId: turn.channelId,
               by: speakerId,
@@ -1404,6 +1511,39 @@ const make = Effect.gen(function* () {
         if (seen.has(key)) continue;
         seen.add(key);
         if (ref.kind === "file") {
+          const rawTitle = ref.title.trim();
+          let resolvedPath: string | undefined =
+            rawTitle.startsWith("/") ||
+            rawTitle.startsWith("~/") ||
+            /^[a-zA-Z]:[\\/]/.test(rawTitle)
+              ? rawTitle
+              : undefined;
+          if (resolvedPath === undefined) {
+            const targetKey = botRefKey(rawTitle);
+            for (let i = state.messages.length - 1; i >= 0 && resolvedPath === undefined; i -= 1) {
+              const msg = state.messages[i];
+              for (const file of msg?.files ?? []) {
+                const full =
+                  file.workspace !== undefined &&
+                  file.workspace !== "" &&
+                  !file.path.startsWith("/") &&
+                  !file.path.startsWith("~/") &&
+                  !/^[a-zA-Z]:[\\/]/.test(file.path)
+                    ? `${file.workspace.replace(/[\\/]+$/, "")}/${file.path.replace(/^[\\/]+/, "")}`
+                    : file.path;
+                const fileName = file.name ?? full.split(/[\\/]/).pop() ?? full;
+                if (botRefKey(fileName) === targetKey || botRefKey(full) === targetKey) {
+                  resolvedPath = full;
+                  break;
+                }
+              }
+            }
+          }
+          references.push({
+            kind: "file",
+            title: rawTitle,
+            path: resolvedPath,
+          });
           continue;
         }
         if (ref.kind === "topic") {
@@ -1873,7 +2013,7 @@ const make = Effect.gen(function* () {
     if (context === undefined || task === undefined)
       return `没有找到这件任务：${taskRef}。用 chat_tasks 看看现有的任务。`;
     if (task.archived === true) {
-      return `任务「${task.title}」已经归档了，不再往里补充。新需求请另开一件任务。`;
+      return `任务「${task.title}」已经收尾了，不再往里补充。新需求请另开一件任务。`;
     }
     const doer = state.assistants.find((candidate) => candidate.id === task.doerId);
     const from =
@@ -1989,7 +2129,7 @@ const make = Effect.gen(function* () {
     if (context === undefined) return "这个会话不在空间里，停不了任务。";
     const task = state.tasks.find((candidate) => candidate.id === taskId);
     if (task === undefined) return `没有找到任务 ${taskId}。用 chat_tasks 看看现有的任务。`;
-    if (task.archived === true) return `任务「${task.title}」已归档，不需要停。`;
+    if (task.archived === true) return `任务「${task.title}」已收尾，不需要停。`;
     if (task.status === "queued") {
       yield* mutate(
         (latest) =>
@@ -2039,7 +2179,7 @@ const make = Effect.gen(function* () {
     if (context === undefined) return "这个会话不在空间里，重试不了任务。";
     const task = state.tasks.find((candidate) => candidate.id === taskId);
     if (task === undefined) return `没有找到任务 ${taskId}。用 chat_tasks 看看现有的任务。`;
-    if (task.archived === true) return `任务「${task.title}」已归档，不能重试。`;
+    if (task.archived === true) return `任务「${task.title}」已收尾，不能重试。`;
     if (task.status === "running" || task.status === "waiting" || task.status === "queued")
       return `任务「${task.title}」还在${TASK_WORD[task.status]}，不需要重试。`;
     if (task.threadId === null || task.projectId === null)
@@ -2172,6 +2312,95 @@ const make = Effect.gen(function* () {
       : `已创建频道「${created.name}」（id ${created.id}）。这不是任务会话。`;
   });
 
+  const routinesText = Effect.fn("Bot.routinesText")(function* (threadId: string) {
+    const state = yield* Ref.get(stateRef);
+    const found = speakerOfThread(state, threadId);
+    if (found === undefined) return "这个会话不在空间里，看不到例行任务。";
+    const routines = state.routines ?? [];
+    if (routines.length === 0) {
+      return "空间里还没有例行任务。用户让你定时或周期做事时，用 chat_save_routine 建一个。";
+    }
+    const owner = (id: string) =>
+      `${state.assistants.find((candidate) => candidate.id === id)?.name ?? id}${
+        id === found.assistant.id ? "（你）" : ""
+      }`;
+    return [
+      `例行任务（${routines.length} 项）：`,
+      ...routines.map((routine) => {
+        const status =
+          routine.lastStatus === undefined
+            ? "还没跑过"
+            : `上次${ROUTINE_STATUS_WORD[routine.lastStatus]}${
+                routine.lastSummary !== undefined && routine.lastSummary !== ""
+                  ? `：${brief(routine.lastSummary, 80)}`
+                  : ""
+              }`;
+        return `- 「${routine.name}」 · ${owner(routine.assistantId)} · ${formatRoutineSchedule(routine)} · id ${routine.id}${routine.enabled ? "" : " · 已停用"}${routine.quiet ? " · 无事不发" : ""} · ${status}`;
+      }),
+    ].join("\n");
+  });
+
+  const saveRoutineFromThread = Effect.fn("Bot.saveRoutineFromThread")(function* (
+    threadId: string,
+    input: RoutineDraftInput,
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const found = speakerOfThread(state, threadId);
+    if (found === undefined) return "这个会话不在空间里，设不了例行任务。";
+    const existing =
+      input.id === undefined
+        ? undefined
+        : (state.routines ?? []).find((candidate) => candidate.id === input.id);
+    if (input.id !== undefined && existing === undefined) {
+      return `没有找到例行任务 ${input.id}。用 chat_routines 看看现有的。`;
+    }
+    if (existing !== undefined && existing.assistantId !== found.assistant.id) {
+      return `「${existing.name}」是别的助手的例行任务，只能改自己的。`;
+    }
+    const channelIds = new Set(
+      state.channels.filter((channel) => channel.kind !== "dm").map((channel) => channel.id),
+    );
+    const built = routineFromInput(input, {
+      assistantId: found.assistant.id,
+      id: `routine-${(yield* uuid).slice(0, 8)}`,
+      nowIso: yield* now(),
+      channelIds,
+      existing,
+    });
+    if (!built.ok) return built.error;
+    yield* command({ type: "saveRoutine", routine: built.routine });
+    const saved = (yield* Ref.get(stateRef)).routines?.find(
+      (candidate) => candidate.id === built.routine.id,
+    );
+    return saved === undefined
+      ? "已保存例行任务，但读不到最新状态。"
+      : `已保存例行任务「${saved.name}」：${formatRoutineSchedule(saved)}（id ${saved.id}）。到点会在独立线程运行，结果发回${saved.delivery === "channel" ? "指定频道" : "你的私信"}。`;
+  });
+
+  const deleteRoutineFromThread = Effect.fn("Bot.deleteRoutineFromThread")(function* (
+    threadId: string,
+    routine: string,
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const found = speakerOfThread(state, threadId);
+    if (found === undefined) return "这个会话不在空间里，删不了例行任务。";
+    const needle = routine.trim();
+    const routines = state.routines ?? [];
+    const target =
+      routines.find((candidate) => candidate.id === needle) ??
+      routines.find(
+        (candidate) => candidate.assistantId === found.assistant.id && candidate.name === needle,
+      );
+    if (target === undefined) {
+      return `没有找到例行任务「${needle}」。用 chat_routines 看看现有的。`;
+    }
+    if (target.assistantId !== found.assistant.id) {
+      return `「${target.name}」是别的助手的例行任务，只能删自己的。`;
+    }
+    yield* command({ type: "deleteRoutine", id: target.id });
+    return `已删除例行任务「${target.name}」。`;
+  });
+
   const historyText = Effect.fn("Bot.historyText")(function* (
     threadId: string,
     channel: string | undefined,
@@ -2221,6 +2450,427 @@ const make = Effect.gen(function* () {
     return `频道「${target.name}」（id ${target.id}）最近的记录：\n${lines.join("\n")}`;
   });
 
+  const PROACTIVE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+  const autoResumeCountByTask = new Map<string, number>();
+  const alertCooldowns = new Map<string, number>();
+  const deferredDigest: Array<string> = [];
+  const runningRoutineIds = new Set<string>();
+  let lastBriefingDate: string | null = null;
+
+  const managerAssistantOf = (state: StoredState): BotAssistant | undefined =>
+    state.assistants.find((a) => a.canDispatch) ?? state.assistants[0];
+
+  const ensureDmChannel = Effect.fn("Bot.ensureDmChannel")(function* (assistant: BotAssistant) {
+    const id = `dm-${assistant.id}`;
+    const state = yield* Ref.get(stateRef);
+    if (state.channels.some((channel) => channel.id === id)) return id;
+    const createdAt = yield* now();
+    yield* mutate((latest) => {
+      if (latest.channels.some((channel) => channel.id === id)) return [undefined, latest];
+      return [
+        undefined,
+        {
+          ...latest,
+          channels: [
+            ...latest.channels,
+            {
+              id,
+              name: assistant.name,
+              kind: "dm" as const,
+              assistantId: assistant.id,
+              createdAt,
+            },
+          ],
+        },
+      ] as const;
+    });
+    return id;
+  });
+
+  const consumeBackgroundRun = Effect.fn("Bot.consumeBackgroundRun")(function* () {
+    const today = localDateKey(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+    return yield* mutate((latest) => {
+      const cfg = normalizeProactiveConfig(latest.proactive);
+      const currentCount = cfg.todayDate === today ? (cfg.todayRuns ?? 0) : 0;
+      if (currentCount >= cfg.dailyRunLimit) {
+        return [false, latest] as const;
+      }
+      return [
+        true,
+        {
+          ...latest,
+          proactive: {
+            ...cfg,
+            todayDate: today,
+            todayRuns: currentCount + 1,
+          },
+        },
+      ] as const;
+    });
+  });
+
+  const notifyProactive = Effect.fn("Bot.notifyProactive")(function* (
+    text: string,
+    opts?: {
+      readonly bypassQuiet?: boolean;
+      readonly syncFeishu?: boolean;
+      readonly assistant?: BotAssistant;
+      readonly channelId?: string;
+      readonly digest?: BotDigestCard;
+    },
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const cfg = normalizeProactiveConfig(state.proactive);
+    const currentDate = DateTime.makeUnsafe(yield* Clock.currentTimeMillis);
+    if (opts?.bypassQuiet !== true && isInQuietHours(currentDate, cfg)) {
+      deferredDigest.push(brief(text.replace(/\s+/g, " "), 160));
+      if (deferredDigest.length > 20) deferredDigest.shift();
+      return;
+    }
+    const speaker = opts?.assistant ?? managerAssistantOf(state);
+    if (speaker === undefined) return;
+    const targetChannelId = opts?.channelId ?? (yield* ensureDmChannel(speaker));
+    yield* post({
+      channelId: targetChannelId,
+      by: speaker.id,
+      text,
+      mentions: ["user"],
+      ...(opts?.digest === undefined ? {} : { digest: opts.digest }),
+    });
+    const shouldFeishu = opts?.syncFeishu ?? cfg.syncFeishu;
+    if (shouldFeishu && feishuBridge !== undefined) {
+      yield* feishuBridge.notifyOwner(text);
+    }
+  });
+
+  const handleInterruptedTask = Effect.fn("Bot.handleInterruptedTask")(function* (
+    taskId: string,
+    reason: string,
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const cfg = normalizeProactiveConfig(state.proactive);
+    if (!cfg.enabled) return;
+    const task = state.tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined || task.archived === true) return;
+
+    const used = autoResumeCountByTask.get(taskId) ?? 0;
+    if (
+      cfg.onInterrupted === "auto_resume" &&
+      used < 1 &&
+      isRecoverableInterruption(reason) &&
+      task.threadId !== null &&
+      task.projectId !== null
+    ) {
+      const allowed = yield* consumeBackgroundRun();
+      if (allowed) {
+        const doer = state.assistants.find((candidate) => candidate.id === task.doerId);
+        if (doer !== undefined) {
+          autoResumeCountByTask.set(taskId, used + 1);
+          const liveCard = yield* post({
+            channelId: task.channelId,
+            by: task.doerId,
+            thread: task.recordSeq,
+            text: "",
+            mentions: [],
+            card: {
+              kind: "answer",
+              state: "working",
+              notes: ["检测到中断，后台已自动续跑一次"],
+              taskId: task.id,
+              title: task.title,
+            },
+          });
+          yield* mutate(
+            (latest) =>
+              [
+                undefined,
+                {
+                  ...patchMessage(latest, task.channelId, task.recordSeq, (msg) =>
+                    msg.card === undefined
+                      ? msg
+                      : { ...msg, card: { ...msg.card, state: "working" as const } },
+                  ),
+                  tasks: latest.tasks.map((candidate) =>
+                    candidate.id === taskId
+                      ? { ...withoutEndedAt(candidate), status: "running" as const }
+                      : candidate,
+                  ),
+                },
+              ] as const,
+          );
+          yield* take({
+            assistant: doer,
+            channelId: task.channelId,
+            requests: [task.recordSeq],
+            cardSeq: liveCard.seq,
+            taskId: task.id,
+            target: { threadId: task.threadId, projectId: task.projectId },
+            prompt: `上次执行因「${brief(reason, 120)}」意外中断。请基于当前已有进度直接继续完成剩余工作，不要重复已完成部分。`,
+          }).pipe(Effect.ignore);
+          return;
+        }
+      }
+    }
+
+    if (cfg.onInterrupted === "notify" || (cfg.onInterrupted === "auto_resume" && used >= 1)) {
+      const prefix = used >= 1 ? "自动续跑后仍未完成" : "执行被打断";
+      yield* notifyProactive(`【任务${prefix}】「${task.title}」：${brief(reason, 160)}`);
+    }
+  });
+
+  const patchRoutine = (routineId: string, fn: (routine: BotRoutine) => BotRoutine) =>
+    mutate((latest) => {
+      const routines = latest.routines ?? [];
+      if (!routines.some((r) => r.id === routineId)) return [undefined, latest] as const;
+      return [
+        undefined,
+        {
+          ...latest,
+          routines: routines.map((r) => (r.id === routineId ? fn(r) : r)),
+        },
+      ] as const;
+    });
+
+  const awaitIsolatedRun = Effect.fn("Bot.awaitIsolatedRun")(function* (
+    threadId: string,
+    runId: RunId,
+  ) {
+    const progress = createLiveProgress(runId);
+    let terminalRun: OrchestrationV2Run | null = null;
+    yield* threads
+      .streamStoredEventsFrom({ threadId: ThreadId.make(threadId), afterSequence: 0 })
+      .pipe(
+        Stream.runForEach((stored) =>
+          Effect.gen(function* () {
+            const applied = applyDomainEvent(progress, stored.event);
+            if (applied.terminalRun !== undefined) {
+              terminalRun = applied.terminalRun;
+              return yield* Effect.fail("BOT_ROUTINE_DONE" as const);
+            }
+          }),
+        ),
+        Effect.catchIf(
+          (error): error is "BOT_ROUTINE_DONE" => error === "BOT_ROUTINE_DONE",
+          () => Effect.void,
+        ),
+        Effect.timeoutOption(Duration.millis(15 * 60 * 1000)),
+      );
+    const records = yield* threads
+      .getThreadRecords(ThreadId.make(threadId), ["turnItems", "runs"], {
+        turnItemRunIds: [runId],
+      })
+      .pipe(Effect.option);
+    const run =
+      terminalRun ??
+      (Option.isSome(records)
+        ? records.value.runs.find((candidate) => candidate.id === runId)
+        : undefined);
+    const outcome = turnOutcome(Option.isSome(records) ? records.value.turnItems : []);
+    const ok = run !== undefined && run.status === "completed" && outcome.error === undefined;
+    const error = outcome.error ?? (ok ? null : "例行任务未能正常结束");
+    return { ok, answer: outcome.text, error };
+  });
+
+  const runRoutine = Effect.fn("Bot.runRoutine")(function* (
+    routineId: string,
+    trigger: "schedule" | "manual",
+  ) {
+    if (runningRoutineIds.has(routineId)) return;
+    const state = yield* Ref.get(stateRef);
+    const routine = (state.routines ?? []).find((r) => r.id === routineId);
+    if (routine === undefined) return;
+    const assistant = state.assistants.find((a) => a.id === routine.assistantId);
+    if (assistant === undefined) return;
+
+    if (trigger === "schedule") {
+      const allowed = yield* consumeBackgroundRun();
+      if (!allowed) return;
+    }
+
+    runningRoutineIds.add(routineId);
+    const startedIso = yield* now();
+    yield* patchRoutine(routineId, (r) => ({
+      ...r,
+      lastRunAt: startedIso,
+      lastStatus: "running",
+      lastSummary: "正在独立线程运行…",
+    }));
+
+    const finishWithError = Effect.fn("Bot.runRoutine.finishWithError")(function* (
+      message: string,
+    ) {
+      yield* patchRoutine(routineId, (r) => ({
+        ...r,
+        lastStatus: "failed",
+        lastSummary: brief(message, 120),
+      }));
+      const latest = yield* Ref.get(stateRef);
+      const cfg = normalizeProactiveConfig(latest.proactive);
+      if (cfg.enabled && cfg.systemAlerts) {
+        yield* notifyProactive(
+          `【例行任务异常】「${routine.name}」执行失败：${brief(message, 140)}`,
+          {
+            assistant,
+            syncFeishu: routine.syncFeishu,
+          },
+        );
+      }
+    });
+
+    yield* Effect.gen(function* () {
+      const cfg = normalizeProactiveConfig(state.proactive);
+      const effectiveAssistant: BotAssistant =
+        assistant.modelSelection === null && cfg.backgroundModel !== null
+          ? { ...assistant, modelSelection: cfg.backgroundModel }
+          : assistant;
+      const runIdSuffix = (yield* uuid).slice(0, 8);
+      const launched = yield* launch({
+        assistant: effectiveAssistant,
+        title: `例行：${routine.name}`,
+        threadId: `${BOT_THREAD_PREFIX}routine:${routine.id}:${runIdSuffix}`,
+        prompt: buildRoutinePrompt(routine),
+        botOrigin: {
+          channelId:
+            routine.delivery === "channel" && routine.deliveryChannelId
+              ? routine.deliveryChannelId
+              : `dm-${assistant.id}`,
+          assistantId: assistant.id,
+          kind: "task",
+          taskId: `routine:${routine.id}`,
+        },
+      });
+      if (launched.runId === null) {
+        yield* finishWithError("未能启动例行会话");
+        return;
+      }
+      const result = yield* awaitIsolatedRun(launched.threadId, launched.runId);
+      if (!result.ok) {
+        yield* finishWithError(result.error ?? "执行失败");
+        return;
+      }
+      if (routine.quiet && isQuietNoUpdateAnswer(result.answer)) {
+        yield* patchRoutine(routineId, (r) => ({
+          ...r,
+          lastStatus: "silent",
+          lastSummary: "无事跳过 [[no-update]]",
+        }));
+        return;
+      }
+      const text = result.answer.trim() || `「${routine.name}」已完成，无补充说明。`;
+      const formatted = `【例行：${routine.name}】\n${text}`;
+      const channelId =
+        routine.delivery === "channel" && routine.deliveryChannelId
+          ? routine.deliveryChannelId
+          : yield* ensureDmChannel(assistant);
+      yield* notifyProactive(formatted, {
+        bypassQuiet: trigger === "manual",
+        syncFeishu: routine.syncFeishu,
+        assistant,
+        channelId,
+      });
+      yield* patchRoutine(routineId, (r) => ({
+        ...r,
+        lastStatus: "delivered",
+        lastSummary: brief(firstParagraph(text) || "已推送", 100),
+      }));
+    }).pipe(
+      Effect.catch((error) => finishWithError(describe(error))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          runningRoutineIds.delete(routineId);
+        }),
+      ),
+    );
+  });
+
+  const triggerBriefing = Effect.fn("Bot.triggerBriefing")(function* (force: boolean) {
+    const state = yield* Ref.get(stateRef);
+    const cfg = normalizeProactiveConfig(state.proactive);
+    const nowMs = yield* Clock.currentTimeMillis;
+    const pendingInbox = state.inbox.filter((item) => item.state === "pending");
+    const stalled = detectStalledItems({
+      tasks: state.tasks,
+      inbox: state.inbox,
+      messages: state.messages,
+      assistants: state.assistants,
+      nowMs,
+      stallMinutes: cfg.stallMinutes,
+      activeRuntimeThreadIds: new Set(turns.keys()),
+    });
+    const failedTasks = state.tasks.filter(
+      (task) => task.archived !== true && task.status === "failed",
+    );
+    const deferred = deferredDigest.splice(0, deferredDigest.length);
+    const briefingInput = {
+      pendingInbox,
+      stalled,
+      failedTasks,
+      deferredNotes: deferred,
+    };
+    const message = formatBriefingMessage(briefingInput);
+    const digest = buildBriefingDigestCard(briefingInput);
+    lastBriefingDate = localDateKey(DateTime.makeUnsafe(nowMs));
+    if (message === null) {
+      if (force) {
+        yield* notifyProactive("【每日简报】当前一切正常，暂无待拍板或停顿事项。", {
+          bypassQuiet: true,
+        });
+      }
+      return;
+    }
+    yield* notifyProactive(message, {
+      bypassQuiet: true,
+      ...(digest === null ? {} : { digest }),
+    });
+  });
+
+  const proactiveTick = Effect.fn("Bot.proactiveTick")(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const nowDate = DateTime.makeUnsafe(nowMs);
+    const state = yield* Ref.get(stateRef);
+    const cfg = normalizeProactiveConfig(state.proactive);
+
+    if (cfg.enabled && cfg.onStall !== "ignore") {
+      const stalled = detectStalledItems({
+        tasks: state.tasks,
+        inbox: state.inbox,
+        messages: state.messages,
+        assistants: state.assistants,
+        nowMs,
+        stallMinutes: cfg.stallMinutes,
+        activeRuntimeThreadIds: new Set(turns.keys()),
+      });
+      const fresh = stalled.filter((alert) => {
+        const lastAt = alertCooldowns.get(alert.key) ?? 0;
+        return nowMs - lastAt >= PROACTIVE_COOLDOWN_MS;
+      });
+      if (fresh.length > 0) {
+        for (const alert of fresh) {
+          alertCooldowns.set(alert.key, nowMs);
+        }
+        if (cfg.onStall === "briefing") {
+          for (const alert of fresh) {
+            deferredDigest.push(alert.detail);
+          }
+        } else {
+          yield* notifyProactive(formatStallDigestText(fresh), {
+            digest: buildStallDigestCard(fresh),
+          });
+        }
+      }
+    }
+
+    if (isBriefingDue(cfg, lastBriefingDate, nowDate)) {
+      yield* triggerBriefing(false);
+    }
+
+    for (const routine of state.routines ?? []) {
+      if (isRoutineDue(routine, nowDate) && !runningRoutineIds.has(routine.id)) {
+        yield* runRoutine(routine.id, "schedule").pipe(Effect.forkDetach);
+      }
+    }
+  });
+
   const command = Effect.fn("Bot.command")(function* (
     input: BotCommand,
   ): Effect.fn.Return<BotSnapshot, BotError> {
@@ -2243,7 +2893,8 @@ const make = Effect.gen(function* () {
               message.clientRef === input.clientRef,
           );
         if (alreadyPosted) return yield* current;
-        const mentions = state.assistants
+        const members = channelAssistants(state, channel);
+        const mentions = members
           .filter(
             (assistant) => text.includes(`@${assistant.name}`) || text.includes(`@${assistant.id}`),
           )
@@ -2270,11 +2921,11 @@ const make = Effect.gen(function* () {
             : state.assistants.find((candidate) => candidate.id === topicTask.doerId);
         // The first assistant named answers; a reply to an assistant's message, a topic on it, or a DM reaches it too.
         const target =
-          state.assistants.find((assistant) => assistant.id === mentions[0]) ??
-          state.assistants.find((assistant) => assistant.id === quoted?.by) ??
-          state.assistants.find((assistant) => assistant.id === threadRoot?.by) ??
+          members.find((assistant) => assistant.id === mentions[0]) ??
+          members.find((assistant) => assistant.id === quoted?.by) ??
+          members.find((assistant) => assistant.id === threadRoot?.by) ??
           (channel.kind === "dm" && channel.assistantId !== undefined
-            ? state.assistants.find((assistant) => assistant.id === channel.assistantId)
+            ? members.find((assistant) => assistant.id === channel.assistantId)
             : undefined);
         // Without an assistant to read them the files would sit unseen until their upload is swept.
         if (attachments.length > 0 && target === undefined && doer === undefined) {
@@ -2307,7 +2958,7 @@ const make = Effect.gen(function* () {
         // Posting inside a task's topic routes directly into that task's thread.
         if (topicTask !== undefined) {
           if (topicTask.archived === true) {
-            return yield* fail("这件任务已经归档，请撤销归档或回到主线另开一件。");
+            return yield* fail("这件任务已经收尾，请重新打开或回到主线另开一件。");
           }
           if (doer !== undefined && topicTask.threadId !== null && topicTask.projectId !== null) {
             const underWay = turns.get(topicTask.threadId) !== undefined;
@@ -2484,6 +3135,14 @@ const make = Effect.gen(function* () {
                     ([, binding]) => binding.assistantId !== input.id,
                   ),
                 ),
+                channels: latest.channels.map((channel) =>
+                  channel.memberIds === undefined
+                    ? channel
+                    : {
+                        ...channel,
+                        memberIds: channel.memberIds.filter((memberId) => memberId !== input.id),
+                      },
+                ),
                 assistants: latest.assistants.filter((candidate) => candidate.id !== input.id),
               },
             ] as const,
@@ -2495,16 +3154,110 @@ const make = Effect.gen(function* () {
         if (name === "") return yield* fail("频道名是空的。");
         const id = `c-${(yield* uuid).slice(0, 8)}`;
         const createdAt = yield* now();
-        yield* mutate(
-          (state) =>
-            [
-              undefined,
-              {
-                ...state,
-                channels: [...state.channels, { id, name, kind: "channel", createdAt }],
-              },
-            ] as const,
-        );
+        yield* mutate((state) => {
+          const validIds = new Set(state.assistants.map((assistant) => assistant.id));
+          const memberIds =
+            input.memberIds === undefined
+              ? undefined
+              : [...new Set(input.memberIds.filter((candidate) => validIds.has(candidate)))];
+          const channel: BotChannel = {
+            id,
+            name,
+            kind: "channel",
+            ...(memberIds !== undefined ? { memberIds } : {}),
+            createdAt,
+          };
+          return [
+            undefined,
+            {
+              ...state,
+              channels: [...state.channels, channel],
+            },
+          ] as const;
+        });
+        return yield* current;
+      }
+      case "updateChannel": {
+        const state = yield* Ref.get(stateRef);
+        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (channel === undefined) return yield* fail("这个频道不在了。");
+        if (channel.kind === "dm") return yield* fail("私聊不支持修改频道设置。");
+        const nextName = input.name?.trim();
+        if (input.name !== undefined && nextName === "") {
+          return yield* fail("频道名是空的。");
+        }
+        let nextAvatar: BotChannelAvatar | null | undefined = undefined;
+        if (input.avatar === null) {
+          nextAvatar = null;
+        } else if (input.avatar !== undefined) {
+          switch (input.avatar.kind) {
+            case "cluster":
+              nextAvatar = { kind: "cluster" };
+              break;
+            case "text": {
+              const rawText = input.avatar.text?.trim() ?? "";
+              const text = rawText === "" ? undefined : [...rawText].slice(0, 2).join("");
+              const ink = input.avatar.ink?.trim();
+              nextAvatar = {
+                kind: "text",
+                ...(text !== undefined ? { text } : {}),
+                ...(ink ? { ink } : {}),
+              };
+              break;
+            }
+            case "emoji": {
+              const emoji = input.avatar.emoji.trim().slice(0, 16);
+              if (emoji === "") return yield* fail("请输入表情。");
+              const ink = input.avatar.ink?.trim();
+              nextAvatar = {
+                kind: "emoji",
+                emoji,
+                ...(ink ? { ink } : {}),
+              };
+              break;
+            }
+            case "image": {
+              const image = input.avatar.image.trim();
+              if (
+                !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(image) ||
+                image.length > 100_000
+              ) {
+                return yield* fail("头像图片格式不支持或体积过大。");
+              }
+              nextAvatar = { kind: "image", image };
+              break;
+            }
+          }
+        }
+        yield* mutate((latest) => {
+          const validIds = new Set(latest.assistants.map((assistant) => assistant.id));
+          const nextMemberIds =
+            input.memberIds === undefined
+              ? undefined
+              : [...new Set(input.memberIds.filter((candidate) => validIds.has(candidate)))];
+          return [
+            undefined,
+            {
+              ...latest,
+              channels: latest.channels.map((candidate) => {
+                if (candidate.id !== input.channelId) return candidate;
+                const { avatar: prevAvatar, ...withoutAvatar } = candidate;
+                const resolvedAvatar =
+                  nextAvatar === undefined
+                    ? prevAvatar
+                    : nextAvatar === null
+                      ? undefined
+                      : nextAvatar;
+                return {
+                  ...withoutAvatar,
+                  ...(nextName !== undefined ? { name: nextName } : {}),
+                  ...(nextMemberIds !== undefined ? { memberIds: nextMemberIds } : {}),
+                  ...(resolvedAvatar !== undefined ? { avatar: resolvedAvatar } : {}),
+                };
+              }),
+            },
+          ] as const;
+        });
         return yield* current;
       }
       case "openDm": {
@@ -2967,6 +3720,79 @@ const make = Effect.gen(function* () {
         yield* feishuBridge.cancelRegistration();
         return yield* current;
       }
+      case "saveProactive": {
+        const normalized = normalizeProactiveConfig(input.config);
+        yield* mutate(
+          (latest) =>
+            [
+              undefined,
+              {
+                ...latest,
+                proactive: {
+                  ...normalized,
+                  ...(latest.proactive?.todayDate !== undefined
+                    ? { todayDate: latest.proactive.todayDate }
+                    : {}),
+                  ...(latest.proactive?.todayRuns !== undefined
+                    ? { todayRuns: latest.proactive.todayRuns }
+                    : {}),
+                },
+              },
+            ] as const,
+        );
+        return yield* current;
+      }
+      case "saveRoutine": {
+        const state = yield* Ref.get(stateRef);
+        if (!state.assistants.some((a) => a.id === input.routine.assistantId)) {
+          return yield* fail("找不到指定的助手。");
+        }
+        const ts = yield* now();
+        yield* mutate((latest) => {
+          const routines = latest.routines ?? [];
+          const exists = routines.some((r) => r.id === input.routine.id);
+          const nextRoutine: BotRoutine = {
+            ...input.routine,
+            updatedAt: ts,
+            createdAt: exists ? input.routine.createdAt : ts,
+          };
+          return [
+            undefined,
+            {
+              ...latest,
+              routines: exists
+                ? routines.map((r) => (r.id === input.routine.id ? nextRoutine : r))
+                : [nextRoutine, ...routines],
+            },
+          ] as const;
+        });
+        return yield* current;
+      }
+      case "deleteRoutine": {
+        yield* mutate((latest) => {
+          const routines = latest.routines ?? [];
+          return [
+            undefined,
+            {
+              ...latest,
+              routines: routines.filter((r) => r.id !== input.id),
+            },
+          ] as const;
+        });
+        return yield* current;
+      }
+      case "runRoutineNow": {
+        const state = yield* Ref.get(stateRef);
+        if (!(state.routines ?? []).some((r) => r.id === input.id)) {
+          return yield* fail("找不到这个例行任务。");
+        }
+        yield* runRoutine(input.id, "manual").pipe(Effect.forkDetach);
+        return yield* current;
+      }
+      case "triggerBriefingNow": {
+        yield* triggerBriefing(true).pipe(Effect.forkDetach);
+        return yield* current;
+      }
     }
   });
 
@@ -3001,7 +3827,7 @@ const make = Effect.gen(function* () {
           },
         ] as const,
     );
-    return `已记为收尾：「${reason}」。本轮结束后汇报下会出现归档选项。`;
+    return `已记为收尾：「${reason}」。本轮结束后汇报下会出现收尾选项。`;
   });
 
   const addRule = Effect.fn("Bot.addRule")(function* (threadId: string, rule: string) {
@@ -3227,6 +4053,16 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.sync(() => feishuBridge?.dispose()));
   yield* feishuBridge.loadAndAutoConnect().pipe(Effect.forkDetach);
   yield* recoverActiveTasks.pipe(Effect.forkDetach);
+  const proactiveFiber = yield* Effect.sleep(Duration.seconds(30)).pipe(
+    Effect.andThen(
+      proactiveTick().pipe(
+        Effect.catchCause((cause) => Effect.logError("Bot proactive tick failed", cause)),
+        Effect.repeat(Schedule.spaced(Duration.seconds(60))),
+      ),
+    ),
+    Effect.forkDetach,
+  );
+  yield* Effect.addFinalizer(() => Fiber.interrupt(proactiveFiber));
 
   return {
     snapshot: current,
@@ -3263,6 +4099,9 @@ const make = Effect.gen(function* () {
     saveAssistantFromThread,
     deleteAssistantFromThread,
     createChannelFromThread,
+    routinesText,
+    saveRoutineFromThread,
+    deleteRoutineFromThread,
   } satisfies Bot["Service"];
 });
 

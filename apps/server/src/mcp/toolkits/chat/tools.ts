@@ -297,6 +297,54 @@ const ChatCreateChannelTool = Tool.make("chat_create_channel", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideChannelSpace);
 
+const ChatRoutinesTool = Tool.make("chat_routines", {
+  ...shared,
+  description:
+    "List this space's scheduled routines with owner, cadence, id and last-run status. Check it before answering anything about timed or scheduled work; routines you own can be changed with `chat_save_routine` and `chat_delete_routine`.",
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "List routines")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatSaveRoutineTool = Tool.make("chat_save_routine", {
+  ...shared,
+  description:
+    "Create or update one of your own scheduled routines. The host runs it on its own thread at the scheduled time and delivers the result back to the person, so you do not watch it. Omit `id` to create; pass the id from `chat_routines` to update and resend every field you want to keep. `time` is HH:MM local; `weekday` is 0=Sunday to 6=Saturday; `intervalMinutes` is at least 15. `quiet` sends nothing when there is no news. Confirm with the person before scheduling anything that costs money, deletes data or sends messages outward.",
+  parameters: Schema.Struct({
+    name: Schema.String,
+    prompt: Schema.String,
+    scheduleKind: Schema.Literals(["daily", "weekdays", "weekly", "interval"]),
+    time: Schema.optional(Schema.String),
+    weekday: Schema.optional(Schema.Number),
+    intervalMinutes: Schema.optional(Schema.Number),
+    quiet: Schema.optional(Schema.Boolean),
+    delivery: Schema.optional(Schema.Literals(["dm", "channel"])),
+    deliveryChannelId: Schema.optional(Schema.String),
+    syncFeishu: Schema.optional(Schema.Boolean),
+    enabled: Schema.optional(Schema.Boolean),
+    id: Schema.optional(Schema.String),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Save a routine")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatDeleteRoutineTool = Tool.make("chat_delete_routine", {
+  ...shared,
+  description:
+    "Remove one of your own routines by its id or exact name from `chat_routines`. This cannot be undone.",
+  parameters: Schema.Struct({ routine: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Delete a routine")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
 export const ChatToolkit = Toolkit.make(
   ChatReplyTool,
   ChatCardTool,
@@ -316,4 +364,7 @@ export const ChatToolkit = Toolkit.make(
   ChatSaveAssistantTool,
   ChatDeleteAssistantTool,
   ChatCreateChannelTool,
+  ChatRoutinesTool,
+  ChatSaveRoutineTool,
+  ChatDeleteRoutineTool,
 );

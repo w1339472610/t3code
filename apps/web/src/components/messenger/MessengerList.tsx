@@ -24,6 +24,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 import { createPortal } from "react-dom";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { CreateChannelDialog } from "./CreateChannelDialog";
 import { AssistantFace, RoomFace } from "./Faces";
 import {
   assistantOf,
@@ -87,7 +88,7 @@ export function MessengerList(props: {
   readonly onOpenRoom: (roomId: string) => void;
   readonly onOpenThread: (roomId: string, seq: number) => void;
   readonly onOpenSettings: (roomId: string) => void;
-  readonly onCreateChannel: (name: string) => void;
+  readonly onCreateChannel: (name: string, memberIds: ReadonlyArray<string>) => void;
   readonly onCreateAssistant: () => void;
   readonly onArchiveTask: (taskId: string, archived: boolean) => void;
   readonly onDeleteRoom: (room: MxRoom) => void;
@@ -97,7 +98,6 @@ export function MessengerList(props: {
   const [scope, setScope] = useState<ScopeTab>("all");
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
-  const [channelName, setChannelName] = useState("");
   const [tabFilterOpen, setTabFilterOpen] = useState(false);
   const [newMenu, setNewMenu] = useState<"root" | "chat" | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -149,17 +149,6 @@ export function MessengerList(props: {
   }, [contextMenu, snoozeMenu, tabFilterOpen, newMenu]);
 
   const effectiveScope: ScopeTab = scope !== "all" && !ui.visibleTabs[scope] ? "all" : scope;
-
-  const submitChannel = () => {
-    const trimmed = channelName.trim();
-    if (trimmed === "") {
-      setCreating(false);
-      return;
-    }
-    props.onCreateChannel(trimmed);
-    setChannelName("");
-    setCreating(false);
-  };
 
   const createChannel = () => {
     setNewMenu(null);
@@ -407,7 +396,7 @@ export function MessengerList(props: {
     (runningItems.length > 0 || snoozedItems.length > 0 || settledItems.length > 0);
 
   return (
-    <aside className="mx-v2-side" aria-label="Mira Bot 列表">
+    <aside className="mx-v2-side" aria-label="Otto 列表">
       <div className="mx-v2-fixed-top">
         <div className="mx-v2-search-row">
           <label className="mx-v2-search-box">
@@ -539,25 +528,12 @@ export function MessengerList(props: {
           </div>
         </div>
 
-        {creating && (
-          <div className="mx-v2-create-row">
-            <input
-              autoFocus
-              value={channelName}
-              placeholder="输入新频道名称，回车创建"
-              onChange={(event) => setChannelName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  submitChannel();
-                } else if (event.key === "Escape") {
-                  setCreating(false);
-                  setChannelName("");
-                }
-              }}
-            />
-          </div>
-        )}
+        <CreateChannelDialog
+          open={creating}
+          assistants={space.assistants}
+          onClose={() => setCreating(false)}
+          onCreate={(name, memberIds) => props.onCreateChannel(name, memberIds)}
+        />
 
         {pinnedRooms.length > 0 && (
           <section className="mx-v2-pinned" aria-label="置顶">
@@ -989,6 +965,7 @@ export function MessengerList(props: {
                             <div
                               key={task.id}
                               className="mx-v2-settled-row group"
+                              data-settled="true"
                               onClick={() => props.onOpenThread(task.roomId, recordSeq)}
                               role="button"
                               tabIndex={0}
@@ -1063,7 +1040,11 @@ export function MessengerList(props: {
                       setContextMenu(null);
                     }}
                   >
-                    <CheckIcon className="size-3.5" />
+                    {isSolved ? (
+                      <RotateCcwIcon className="size-3.5" />
+                    ) : (
+                      <CheckIcon className="size-3.5" />
+                    )}
                     <span>{isSolved ? "重新打开" : "完成并收起"}</span>
                   </button>
                   <button

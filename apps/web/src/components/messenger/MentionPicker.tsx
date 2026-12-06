@@ -1,6 +1,7 @@
 import {
   BotIcon,
   ChevronRightIcon,
+  FileTextIcon,
   LayoutGridIcon,
   ListChecksIcon,
   MessagesSquareIcon,
@@ -17,6 +18,7 @@ const TAB_ICON: Record<MentionScope, ComponentType> = {
   assistant: BotIcon,
   session: MessagesSquareIcon,
   topic: ListChecksIcon,
+  file: FileTextIcon,
 };
 
 /**
@@ -45,7 +47,7 @@ export function MentionPicker(props: {
       .reduce((count, earlier) => count + earlier.items.length, 0),
   }));
 
-  const picked = props.picked;
+  const picked = props.scope === "all" ? props.picked : Math.max(props.picked, 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the highlighted row in view as the arrow keys move
   useEffect(() => {
     if (picked < 0) return;
@@ -76,13 +78,7 @@ export function MentionPicker(props: {
           })}
         </div>
       )}
-      <div
-        className="mx-mention-list"
-        role="listbox"
-        aria-label="可 @ 的对象"
-        ref={list}
-        key={props.scope}
-      >
+      <div className="mx-mention-list" role="listbox" aria-label="可 @ 的对象" ref={list}>
         {layout.length === 0 && <div className="mx-mention-empty">没有匹配项</div>}
         {layout.map(({ section, start }) => (
           <Fragment key={section.kind}>
@@ -115,14 +111,20 @@ export function MentionPicker(props: {
                   aria-label={tag === undefined ? item.title : `${item.title}（${tag}）`}
                   className="mx-mention-row"
                   data-on={on || undefined}
-                  onMouseEnter={() => props.onHover(at)}
+                  onMouseMove={() => props.onHover(at)}
                   onClick={() => props.onPick(at)}
                 >
                   {item.kind === "assistant" ? (
                     <AssistantFace assistant={props.assistantOf(item.id)} size={24} />
                   ) : (
                     <span className="mx-mention-icon">
-                      {item.kind === "session" ? <ZapIcon /> : <ListChecksIcon />}
+                      {item.kind === "session" ? (
+                        <ZapIcon />
+                      ) : item.kind === "file" ? (
+                        <FileTextIcon />
+                      ) : (
+                        <ListChecksIcon />
+                      )}
                     </span>
                   )}
                   <b>{item.title}</b>

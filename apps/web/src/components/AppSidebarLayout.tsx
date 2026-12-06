@@ -53,7 +53,6 @@ import {
   isSessionPath,
   setLastSessionPath,
   triggerModeSlide,
-  useMessengerUiState,
 } from "./messenger/messengerUiStore";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -453,7 +452,14 @@ export function AppSidebarLayout({
   const pathname = useLocation({ select: (location) => location.pathname });
   const locationHref = useLocation({ select: (location) => location.href });
   const isMessagesMode = useIsBotMode();
-  const { modeTransition } = useMessengerUiState();
+  const [hasVisitedBotSidebar, setHasVisitedBotSidebar] = useState(isMessagesMode);
+  const [hasVisitedThreadSidebar, setHasVisitedThreadSidebar] = useState(!isMessagesMode);
+  if (isMessagesMode && !hasVisitedBotSidebar) {
+    setHasVisitedBotSidebar(true);
+  }
+  if (!isMessagesMode && !hasVisitedThreadSidebar) {
+    setHasVisitedThreadSidebar(true);
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers last non-space route for Mira Bot <-> T3 Code mode toggle
   useEffect(() => {
     if (isSessionPath(pathname)) {
@@ -542,7 +548,6 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        data-mode-slide={modeTransition?.dir}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
@@ -555,7 +560,7 @@ export function AppSidebarLayout({
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
-              aria-label={isMessagesMode ? gt`Mira Bot` : gt`Threads`}
+              aria-label={isMessagesMode ? gt`Otto` : gt`Threads`}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,
@@ -568,11 +573,22 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              {isMessagesMode ? (
-                <BotSidebar isElectron={isElectron} />
-              ) : (
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              )}
+              {hasVisitedBotSidebar ? (
+                <div
+                  className={cn("flex min-h-0 flex-1 flex-col", !isMessagesMode && "hidden")}
+                  inert={!isMessagesMode}
+                >
+                  <BotSidebar isElectron={isElectron} hidden={!isMessagesMode} />
+                </div>
+              ) : null}
+              {hasVisitedThreadSidebar ? (
+                <div
+                  className={cn("flex min-h-0 flex-1 flex-col", isMessagesMode && "hidden")}
+                  inert={isMessagesMode}
+                >
+                  <ThreadSidebar routeReveal={sidebarRouteReveal} hidden={isMessagesMode} />
+                </div>
+              ) : null}
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

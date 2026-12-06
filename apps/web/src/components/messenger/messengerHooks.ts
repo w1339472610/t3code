@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 
@@ -39,8 +39,8 @@ export function useAutoScroll(): {
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wires the scroll listener and size observers of the list (a DOM node) once it mounts
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- wires the scroll listener and pins the list to its end before first paint
+  useLayoutEffect(() => {
     if (element === null) return;
     const toEnd = (node: HTMLDivElement) => {
       node.scrollTo({ top: node.scrollHeight });

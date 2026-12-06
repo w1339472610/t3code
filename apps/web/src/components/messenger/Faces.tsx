@@ -1,4 +1,4 @@
-import type { BotAvatarEyes, BotAvatarShape } from "@t3tools/contracts";
+import type { BotAvatarEyes, BotAvatarShape, BotChannelAvatar } from "@t3tools/contracts";
 import { HashIcon } from "lucide-react";
 import { memo } from "react";
 
@@ -397,43 +397,182 @@ function MeFace(props: { readonly size?: number; readonly name: string }) {
   );
 }
 
-/**
- * A channel avatar:
- * - Lobby / multi-assistant hub ("大厅" / general): 2x2 mini Bloub cluster.
- * - Named project channels: colored rounded tile with the first character (e.g. "在", "F").
- * - Fallback: tinted `#` tile.
- */
+export async function resizeAvatarFile(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("图片格式不支持"));
+    el.src = dataUrl;
+  });
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) return dataUrl;
+  const side = Math.min(img.width, img.height);
+  const sx = (img.width - side) / 2;
+  const sy = (img.height - side) / 2;
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+  const webp = canvas.toDataURL("image/webp", 0.88);
+  return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.88);
+}
+
+export function isLobbyRoom(room: MxRoom | undefined): boolean {
+  return (
+    room !== undefined &&
+    (room.id === "general" || room.id === "ch-hall" || room.title.trim() === "大厅")
+  );
+}
+
+export function defaultChannelInk(room: MxRoom | undefined): string {
+  const seed = room?.id || room?.title || "channel";
+  return BLOUB_PALETTE[hashSeed(seed) % BLOUB_PALETTE.length]!;
+}
+
+function renderAssistantCluster(cluster: ReadonlyArray<MxAssistant>, size: number) {
+  if (cluster.length === 1) {
+    const single = cluster[0]!;
+    return (
+      <span className="mx-face" style={{ width: size, height: size }} aria-hidden>
+        <BotFace
+          seed={single.id}
+          ink={single.ink}
+          shape={single.avatarShape ?? single.shape}
+          eyes={single.avatarEyes}
+          emoji={single.avatarEmoji}
+          image={single.avatarImage}
+          size={size}
+        />
+      </span>
+    );
+  }
+  const miniSize = Math.max(10, Math.floor((size - 2) / 2));
+  return (
+    <span className="mx-face mx-avatar-cluster" style={{ width: size, height: size }} aria-hidden>
+      {cluster.map((assistant) => (
+        <BotFace
+          key={assistant.id}
+          seed={assistant.id}
+          ink={assistant.ink}
+          shape={assistant.avatarShape ?? assistant.shape}
+          eyes={assistant.avatarEyes}
+          emoji={assistant.avatarEmoji}
+          image={assistant.avatarImage}
+          size={miniSize}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** A channel avatar (custom cluster/text/emoji/image, or default by room kind). */
 export function RoomFace(props: {
   readonly size?: number;
   readonly room?: MxRoom | undefined;
   readonly assistants?: ReadonlyArray<MxAssistant> | undefined;
 }) {
   const { size = 32, room, assistants } = props;
+  const avatar: BotChannelAvatar | undefined = room?.avatar;
 
-  const isLobby =
-    room !== undefined &&
-    (room.id === "general" || room.id === "ch-hall" || room.title.trim() === "大厅");
+  if (avatar?.kind === "image" && avatar.image.trim() !== "") {
+    return (
+      <span
+        className="mx-face"
+        style={{
+          width: size,
+          height: size,
+          overflow: "hidden",
+          borderRadius: Math.round(size * 0.28),
+        }}
+      >
+        <img
+          src={avatar.image}
+          alt=""
+          style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+        />
+      </span>
+    );
+  }
 
-  if (isLobby && assistants && assistants.length > 0) {
+  if (avatar?.kind === "emoji" && avatar.emoji.trim() !== "") {
+    const ink = avatar.ink?.trim() || defaultChannelInk(room);
+    return (
+      <span
+        className="mx-face"
+        style={{
+          width: size,
+          height: size,
+          borderRadius: Math.round(size * 0.28),
+          background: `color-mix(in srgb, ${ink} 24%, var(--mx-panel, #18181b))`,
+          border: `1px solid color-mix(in srgb, ${ink} 50%, transparent)`,
+          display: "grid",
+          placeItems: "center",
+          fontSize: Math.round(size * 0.54),
+          lineHeight: 1,
+        }}
+      >
+        {avatar.emoji.trim()}
+      </span>
+    );
+  }
+
+  if (avatar?.kind === "cluster" && room !== undefined && assistants && assistants.length > 0) {
+    const memberAssistants = room.members
+      .filter((id) => id !== "me")
+      .map((id) => assistants.find((a) => a.id === id))
+      .filter((a): a is MxAssistant => a !== undefined);
+    const cluster = (memberAssistants.length > 0 ? memberAssistants : assistants).slice(0, 4);
+    if (cluster.length > 0) {
+      return renderAssistantCluster(cluster, size);
+    }
+  }
+
+  if (avatar?.kind === "text" && room !== undefined) {
+    const rawLabel = avatar.text?.trim() ?? "";
+    const fallbackChar = [...room.title.trim()][0]?.toUpperCase() ?? "#";
+    const label = rawLabel !== "" ? [...rawLabel].slice(0, 2).join("") : fallbackChar;
+    const isMultiChar = [...label].length > 1;
+    const customInk = avatar.ink?.trim();
+    const tone = CHANNEL_TONES[hashSeed(room.id || room.title) % CHANNEL_TONES.length]!;
+    return (
+      <span
+        className="mx-face mx-channel-glyph"
+        data-tone={customInk ? undefined : tone}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: Math.round(size * 0.28),
+          fontSize: Math.round(size * (isMultiChar ? 0.34 : 0.44)),
+          ...(customInk
+            ? {
+                background: `linear-gradient(145deg, color-mix(in srgb, ${customInk} 90%, #ffffff), color-mix(in srgb, ${customInk} 72%, #000000))`,
+              }
+            : {}),
+        }}
+      >
+        {label}
+      </span>
+    );
+  }
+
+  const isLobby = isLobbyRoom(room);
+
+  if (isLobby && room !== undefined && assistants && assistants.length > 0) {
     const memberAssistants = room.members
       .filter((id) => id !== "me")
       .map((id) => assistants.find((a) => a.id === id))
       .filter((a): a is MxAssistant => a !== undefined);
     const cluster = (memberAssistants.length >= 2 ? memberAssistants : assistants).slice(0, 4);
-    const miniSize = Math.max(10, Math.floor((size - 2) / 2));
-    return (
-      <span className="mx-face mx-avatar-cluster" style={{ width: size, height: size }} aria-hidden>
-        {cluster.map((assistant) => (
-          <BotFace
-            key={assistant.id}
-            seed={assistant.id}
-            ink={assistant.ink}
-            shape={assistant.shape}
-            size={miniSize}
-          />
-        ))}
-      </span>
-    );
+    if (cluster.length > 0) {
+      return renderAssistantCluster(cluster, size);
+    }
   }
 
   if (room !== undefined && room.title.trim() !== "") {

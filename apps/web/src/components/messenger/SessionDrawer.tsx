@@ -62,7 +62,7 @@ export function SessionDrawer(props: {
         </div>
         {task !== undefined && (
           <span className="mx-session-state" data-s={archived ? undefined : task.status}>
-            {archived ? "已归档" : TASK_WORDS[task.status]}
+            {archived ? "已收尾" : TASK_WORDS[task.status]}
           </span>
         )}
         <button

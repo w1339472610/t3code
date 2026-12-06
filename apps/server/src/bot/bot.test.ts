@@ -109,7 +109,21 @@ const dev: BotAssistant = {
 
 it("keeps what was said after the last tool call, in the order it was said", () => {
   const outcome = turnOutcome([said(2, "做完了：文件在这里。"), said(0, "我先去看一下。"), ran(1)]);
-  expect(outcome).toEqual({ text: "做完了：文件在这里。", error: undefined });
+  expect(outcome).toEqual({ text: "做完了：文件在这里。", error: undefined, files: [] });
+});
+
+it("collects created and edited files from completed file_change items", () => {
+  const edited: OrchestrationV2TurnItem = {
+    ...base(0),
+    type: "file_change",
+    fileName: "docs/plan.md",
+    changes: [
+      { operation: "create", path: "/Users/wcl/work/docs/plan.md" },
+      { operation: "delete", path: "/Users/wcl/work/docs/old.md" },
+    ],
+  };
+  const outcome = turnOutcome([edited, said(1, "已整理好文档。")]);
+  expect(outcome.files).toEqual([{ path: "/Users/wcl/work/docs/plan.md", name: "plan.md" }]);
 });
 
 it("falls back to the last paragraph when a turn ended on a tool call", () => {
@@ -122,6 +136,7 @@ it("names the error a failed turn ended with", () => {
   expect(turnOutcome([ran(0), failed(1, "rate limited")])).toEqual({
     text: "",
     error: "rate limited",
+    files: [],
   });
 });
 
@@ -286,11 +301,15 @@ it("names the task a topic mention stands for and says when nothing does", () =>
     referenceBlock([
       { kind: "topic", title: "查湿度", task: undefined, doer: undefined },
       { kind: "session", title: "不存在的会话", threadId: undefined },
+      { kind: "file", title: "/Users/wcl/docs/fde.md", path: "/Users/wcl/docs/fde.md" },
+      { kind: "file", title: "FDE一页纸.pdf", path: undefined },
     ]).split("\n"),
   ).toStrictEqual([
     "用户在这条消息里 @ 了这些，对应如下：",
     "- 话题「查湿度」：空间里没有这个话题，请跟用户确认是哪一件。",
     "- 会话「不存在的会话」：没有找到同名的 T3 会话，请跟用户确认是哪一个。",
+    "- 文件「/Users/wcl/docs/fde.md」：本地文档路径 `/Users/wcl/docs/fde.md`，请直接读取该文件作为参考材料。",
+    "- 文件「FDE一页纸.pdf」：频道里的历史文档或附件，如本地路径不明确请用 `chat_history` 查看来源消息或向用户确认。",
   ]);
   expect(referenceBlock([])).toBe("");
 });

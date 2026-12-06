@@ -382,7 +382,7 @@ export function AgentDockSettings() {
 
       <SettingsSection title={gt`Agents in Dock`}>
         <div className="px-4 py-2.5 text-xs text-muted-foreground">
-          <T>Mira Bot agents. Each server has its own dock.</T>
+          <T>Otto agents. Each server has its own dock.</T>
         </div>
         {sortedAssistants.length === 0 ? (
           <div className="px-4 py-4 text-sm text-muted-foreground">

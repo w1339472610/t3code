@@ -1,13 +1,13 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowUpDownIcon,
   ChartNoAxesColumnIcon,
-  ChevronsUpDownIcon,
   SettingsIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useRef, useState } from "react";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -22,7 +22,6 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { T3Wordmark } from "../T3Wordmark";
 import {
   getMessengerUiState,
   isSessionPath,
@@ -173,101 +172,149 @@ function HistoryNavigationButton({
   );
 }
 
+function OttoBrandMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 128 128" fill="none" aria-hidden="true" className={className}>
+      <rect x="16" y="20" width="70" height="54" rx="27" fill="currentColor" fillOpacity="0.38" />
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M69 54H85A27 27 0 0 1 85 108H69A27 27 0 0 1 69 54ZM85 73A8 8 0 1 0 85 89A8 8 0 1 0 85 73Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
-  const gt = useGT();
   const navigate = useNavigate();
   const router = useRouter();
-  const isBotMode = useIsBotMode();
+  const routeIsBotMode = useIsBotMode();
+  const [optimisticMode, setOptimisticMode] = useState<"bot" | "sessions" | null>(null);
+  const routeMode = routeIsBotMode ? "bot" : "sessions";
+  const pendingMode = optimisticMode === routeMode ? null : optimisticMode;
+  const isBotMode = pendingMode ? pendingMode === "bot" : routeIsBotMode;
+  const navigationIntentRef = useRef(0);
 
-  const handleToggleMode = () => {
+  const trackNavigation = (navigation: Promise<unknown>, target: "bot" | "sessions") => {
+    const intent = ++navigationIntentRef.current;
+    void navigation
+      .catch(() => undefined)
+      .finally(() => {
+        if (intent !== navigationIntentRef.current) return;
+        const pathname = router.state.location.pathname;
+        const didNavigate =
+          target === "bot" ? pathname.startsWith("/space") : isSessionPath(pathname);
+        setOptimisticMode(didNavigate ? null : routeMode);
+      });
+  };
+
+  const handleSelectMode = (target: "bot" | "sessions") => {
+    if (target === routeMode) {
+      setOptimisticMode(null);
+      return;
+    }
+    setOptimisticMode(target);
     const ui = getMessengerUiState();
-    if (isBotMode) {
+    if (target === "sessions") {
+      if (!routeIsBotMode) return;
       triggerModeSlide("to-sessions");
       if (isSessionPath(ui.lastSessionPath)) {
-        void router.navigate({ href: ui.lastSessionPath });
+        trackNavigation(router.navigate({ href: ui.lastSessionPath }), target);
       } else {
-        void navigate({ to: "/" });
+        trackNavigation(navigate({ to: "/" }), target);
       }
-    } else {
-      setLastSessionPath(router.state.location.href);
-      triggerModeSlide("to-bot");
-      void navigate({
+      return;
+    }
+    if (routeIsBotMode) return;
+    setLastSessionPath(router.state.location.href);
+    triggerModeSlide("to-bot");
+    trackNavigation(
+      navigate({
         to: "/space",
         search: ui.lastRoomId ? { channel: ui.lastRoomId } : {},
-      });
-    }
+      }),
+      target,
+    );
   };
 
   return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          onClick={handleToggleMode}
-          aria-label={isBotMode ? gt`Switch to T3 Code` : gt`Switch to Mira Bot`}
-          data-bot-mode={isBotMode ? "true" : "false"}
+    <div className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag] md:flex">
+      <WorkspaceModeRoller
+        isBotMode={isBotMode}
+        onBackdrop={onBackdrop}
+        onSelectMode={handleSelectMode}
+      />
+    </div>
+  );
+}
+
+function WorkspaceModeRoller({
+  isBotMode,
+  onBackdrop,
+  onSelectMode,
+}: {
+  isBotMode: boolean;
+  onBackdrop: boolean;
+  onSelectMode?: (target: "bot" | "sessions") => void;
+}) {
+  const gt = useGT();
+
+  return (
+    <button
+      type="button"
+      aria-pressed={isBotMode}
+      aria-label={isBotMode ? gt`Switch to Sessions` : gt`Switch to Messages`}
+      data-mode={isBotMode ? "bot" : "sessions"}
+      onClick={() => onSelectMode?.(isBotMode ? "sessions" : "bot")}
+      className={cn(
+        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border pr-1.5 pl-1 text-xs font-medium whitespace-nowrap transition-colors outline-hidden active:scale-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+        onBackdrop
+          ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
+          : "border-border/70 bg-sidebar-row-hover/70 text-foreground hover:bg-background",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
+          onBackdrop ? "bg-white/15 text-white" : "bg-foreground text-background",
+        )}
+      >
+        <OttoBrandMark className="size-3" />
+      </span>
+      <span
+        aria-hidden="true"
+        className={cn("font-medium", onBackdrop ? "text-white/45" : "text-muted-foreground/70")}
+      >
+        ·
+      </span>
+      <span aria-hidden="true" className="relative block h-4 overflow-hidden">
+        <span
+          style={{ translate: isBotMode ? "0 0" : "0 -16px" }}
           className={cn(
-            "mx-brand-toggle group relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border px-2 outline-hidden ring-ring transition-colors [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:flex",
-            onBackdrop
-              ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
-              : "border-border/70 bg-sidebar-row-hover/55 text-foreground hover:border-border hover:bg-sidebar-row-hover",
+            "block transition-[translate] duration-200 ease-out motion-reduce:transition-none",
           )}
         >
-          <span className="mx-brand-ico-wrap" aria-hidden="true">
-            <span className="mx-brand-ico mx-brand-ico-bot">
-              <svg
-                viewBox="0 0 32 32"
-                className={cn("size-4", onBackdrop ? "text-white" : "text-primary")}
-              >
-                <path
-                  d="M16 3.5C22.4 3.5 28 7.5 28.8 14.2C29.6 20.8 25.8 28 17.5 28.7C9.2 29.4 3.5 23.4 3.5 16.5C3.5 9.6 9.2 3.5 16 3.5Z"
-                  fill="currentColor"
-                />
-                <ellipse cx="13.2" cy="15.8" rx="1.45" ry="2.2" fill="var(--background)" />
-                <ellipse cx="18.9" cy="15.8" rx="1.45" ry="2.2" fill="var(--background)" />
-              </svg>
-            </span>
-            <span className="mx-brand-ico mx-brand-ico-t3">
-              <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-            </span>
-          </span>
-          <span className="mx-brand-roller">
-            <span className="mx-brand-roller-track">
-              <span className="mx-brand-name">
-                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-                {"Mira Bot"}
-              </span>
-              <span className="mx-brand-name text-muted-foreground font-medium">
-                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-                {"Code"}
-              </span>
-            </span>
-          </span>
-          <ChevronsUpDownIcon
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-muted-foreground/80 transition-colors group-hover:text-foreground"
-          />
-        </button>
-      }
-      label={isBotMode ? gt`Switch to T3 Code` : gt`Switch to Mira Bot`}
-      side="bottom"
-    />
+          <span className="block h-4 leading-4">{gt`Messages`}</span>
+          <span className="block h-4 leading-4">{gt`Sessions`}</span>
+        </span>
+      </span>
+      <ArrowUpDownIcon
+        aria-hidden="true"
+        className={cn(
+          "size-3 shrink-0 transition-colors",
+          onBackdrop ? "text-white/55" : "text-muted-foreground/80",
+        )}
+      />
+    </button>
   );
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
-        className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium">
+      <WorkspaceModeRoller isBotMode onBackdrop={onBackdrop} />
     </span>
   );
 }

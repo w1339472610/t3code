@@ -1,12 +1,13 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
-  ArchiveIcon,
   ArrowDownIcon,
   ChevronRightIcon,
+  CircleCheckIcon,
   FileTextIcon,
   Maximize2Icon,
   Minimize2Icon,
   MoreHorizontalIcon,
+  RotateCcwIcon,
   Share2Icon,
   SquarePenIcon,
   XIcon,
@@ -84,13 +85,13 @@ export function ThreadPanel(props: {
   const archived = task?.archived === true;
   const finished = task?.status === "done" || task?.status === "failed";
   const showArchiveButton = task !== undefined && (finished || archived);
-  const archiveLabel = archived ? "重新打开" : "归档";
+  const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
   const expandLabel = expanded ? "还原宽度" : "展开面板";
   const toggleArchive = () => {
     if (task === undefined) return;
     actions.archiveTask(task.id, !archived);
-    flash(archived ? "已重新打开" : "已归档");
+    flash(archived ? "已重新打开" : "已收尾");
   };
   const quoteRef = useRef<(text: string) => boolean>(() => false);
   const startRename = () => {
@@ -125,7 +126,7 @@ export function ThreadPanel(props: {
   } else if (task !== undefined) {
     status = (
       <span className="mx-state-pill" data-s={archived ? undefined : task.status}>
-        {archived ? "已归档" : TASK_WORDS[task.status]}
+        {archived ? "已收尾" : TASK_WORDS[task.status]}
       </span>
     );
   }
@@ -169,10 +170,9 @@ export function ThreadPanel(props: {
               aria-label={archiveLabel}
               data-tip={archiveLabel}
               data-tip-pos="below"
-              data-on={archived || undefined}
               onClick={toggleArchive}
             >
-              <ArchiveIcon />
+              {archived ? <RotateCcwIcon /> : <CircleCheckIcon />}
             </button>
           )}
           <Menu>
@@ -213,7 +213,11 @@ export function ThreadPanel(props: {
               )}
               {task !== undefined && !showArchiveButton && (
                 <MenuItem onClick={toggleArchive}>
-                  <ArchiveIcon className="size-4" />
+                  {archived ? (
+                    <RotateCcwIcon className="size-4" />
+                  ) : (
+                    <CircleCheckIcon className="size-4" />
+                  )}
                   <MenuItemLabel>{archiveLabel}</MenuItemLabel>
                 </MenuItem>
               )}

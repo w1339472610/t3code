@@ -70,6 +70,7 @@ export const pushAgentDockProjection = DesktopIpc.makeIpcMethod({
 
 export const getAgentDockProjection = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.AGENT_DOCK_GET_PROJECTION_CHANNEL,
+  skipMainSenderGuard: true,
   payload: Schema.Void,
   result: Schema.NullOr(AgentDockProjection),
   handler: Effect.fn("desktop.ipc.agentDock.getProjection")(function* (_payload, event) {
@@ -80,6 +81,7 @@ export const getAgentDockProjection = DesktopIpc.makeIpcMethod({
 
 export const dispatchAgentDockAction = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.AGENT_DOCK_DISPATCH_ACTION_CHANNEL,
+  skipMainSenderGuard: true,
   payload: AgentDockAction,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.agentDock.dispatchAction")(function* (action, event) {
@@ -90,6 +92,7 @@ export const dispatchAgentDockAction = DesktopIpc.makeIpcMethod({
 
 export const setAgentDockOverlayPointerPolicy = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.AGENT_DOCK_SET_OVERLAY_POINTER_POLICY_CHANNEL,
+  skipMainSenderGuard: true,
   payload: AgentDockOverlayPointerPolicy,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.agentDock.setOverlayPointerPolicy")(function* (policy, event) {

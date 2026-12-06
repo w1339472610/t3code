@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   assistantMentions,
+  fileMentions,
   insertMention,
   matchMentions,
   mentionAt,
@@ -10,7 +11,15 @@ import {
   sessionMentions,
   topicMentions,
 } from "./mentions";
-import { type MxAssistant, type MxSession, type MxTask, type MxTaskStatus } from "./messengerModel";
+import {
+  ME,
+  type MxAssistant,
+  type MxRoom,
+  type MxSession,
+  type MxSpace,
+  type MxTask,
+  type MxTaskStatus,
+} from "./messengerModel";
 
 const assistant = (id: string, name: string): MxAssistant => ({
   id,
@@ -79,7 +88,7 @@ describe("mention items", () => {
       "@话题[查天气]",
       "@话题[按交接文档重构 T3 bot 界面]",
     ]);
-    expect(topics.map((topic) => topic.note)).toStrictEqual(["已完成", "已归档"]);
+    expect(topics.map((topic) => topic.note)).toStrictEqual(["已完成", "已收尾"]);
     expect(mentionKinds(items)).toStrictEqual(["assistant", "session", "topic"]);
     expect(mentionKinds(topics)).toStrictEqual(["topic"]);
   });
@@ -159,5 +168,74 @@ describe("mention items", () => {
       text: "看看 @主管 世界",
       caret: 6,
     });
+  });
+
+  it("offers documents from the current channel and (in DM) from the current bot across rooms", () => {
+    const channelRoom: MxRoom = {
+      id: "ch-fde",
+      kind: "channel",
+      title: "FDE 企业提效",
+      members: [ME, "dev"],
+      lastAt: 20,
+      unread: 0,
+    };
+    const dmRoom: MxRoom = {
+      id: "dm-dev",
+      kind: "dm",
+      title: "开发助手",
+      assistantId: "dev",
+      members: [ME, "dev"],
+      lastAt: 30,
+      unread: 0,
+    };
+    const space: MxSpace = {
+      now: 100,
+      assistants,
+      rooms: [channelRoom, dmRoom],
+      messages: [
+        {
+          seq: 1,
+          roomId: "ch-fde",
+          by: "dev",
+          at: 10,
+          text: "交付物",
+          kind: "answer",
+          fileRefs: [{ path: "/Users/wcl/fde/report.md", name: "report.md" }],
+        },
+        {
+          seq: 2,
+          roomId: "dm-dev",
+          by: "dev",
+          at: 20,
+          text: "私信里的文档",
+          kind: "answer",
+          fileRefs: [{ path: "/Users/wcl/dm/notes.md", name: "notes.md" }],
+        },
+        {
+          seq: 3,
+          roomId: "ch-fde",
+          by: "lead",
+          at: 15,
+          text: "主管的文档",
+          kind: "answer",
+          fileRefs: [{ path: "/Users/wcl/fde/lead.md", name: "lead.md" }],
+        },
+      ],
+    };
+
+    const channelDocs = fileMentions(space, channelRoom);
+    expect(channelDocs.map((item) => item.insert)).toStrictEqual([
+      "@文件[/Users/wcl/fde/lead.md]",
+      "@文件[/Users/wcl/fde/report.md]",
+    ]);
+
+    const dmDocs = fileMentions(space, dmRoom);
+    expect(dmDocs.map((item) => [item.title, item.insert])).toStrictEqual([
+      ["notes.md", "@文件[/Users/wcl/dm/notes.md]"],
+      ["report.md", "@文件[/Users/wcl/fde/report.md]"],
+    ]);
+    expect(dmDocs[1]?.note).toContain("FDE 企业提效");
+    expect(matchMentions(dmDocs, "文档").length).toBe(2);
+    expect(matchMentions(dmDocs, "report").map((item) => item.title)).toStrictEqual(["report.md"]);
   });
 });

@@ -143,6 +143,25 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               ...(message.choice.answer === undefined ? {} : { answer: message.choice.answer }),
             },
           }),
+      ...(message.digest === undefined
+        ? {}
+        : {
+            digest: {
+              kind: message.digest.kind,
+              title: message.digest.title,
+              ...(message.digest.summary === undefined ? {} : { summary: message.digest.summary }),
+              items: message.digest.items.map((item) => ({
+                title: item.title,
+                ...(item.meta === undefined ? {} : { meta: item.meta }),
+                ...(item.detail === undefined ? {} : { detail: item.detail }),
+                ...(item.tone === undefined ? {} : { tone: item.tone }),
+                ...(item.assistantId === undefined ? {} : { assistantId: item.assistantId }),
+                ...(item.channelId === undefined ? {} : { channelId: item.channelId }),
+                ...(item.seq === undefined ? {} : { seq: item.seq }),
+                ...(item.taskId === undefined ? {} : { taskId: item.taskId }),
+              })),
+            },
+          }),
       ...(message.reacts === undefined || message.reacts.length === 0
         ? {}
         : {
@@ -155,6 +174,15 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ...(wrapAsk === undefined ? {} : { wrapAsk }),
       ...(pictures.length === 0 ? {} : { pictures }),
       ...(files.length === 0 ? {} : { files }),
+      ...(message.files === undefined || message.files.length === 0
+        ? {}
+        : {
+            fileRefs: message.files.map((file) => ({
+              path: file.path,
+              ...(file.workspace === undefined ? {} : { workspace: file.workspace }),
+              ...(file.name === undefined ? {} : { name: file.name }),
+            })),
+          }),
     };
   });
 
@@ -175,8 +203,13 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
   }
 
   const allAssistantIds = assistants.map((assistant) => assistant.id);
+  const validAssistantIdSet = new Set(allAssistantIds);
   const rooms: MxRoom[] = snapshot.channels.map((channel) => {
     const kind = channel.kind ?? "channel";
+    const channelMemberIds =
+      channel.memberIds !== undefined
+        ? channel.memberIds.filter((id) => validAssistantIdSet.has(id))
+        : allAssistantIds;
     return {
       id: channel.id,
       kind,
@@ -185,7 +218,8 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       members:
         kind === "dm" && channel.assistantId !== undefined
           ? [ME, channel.assistantId]
-          : [ME, ...allAssistantIds],
+          : [ME, ...channelMemberIds],
+      ...(channel.avatar === undefined ? {} : { avatar: channel.avatar }),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
       ...(unreadWrapAskRooms.has(channel.id) ? { unreadWrapAsk: true } : {}),

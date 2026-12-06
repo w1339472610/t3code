@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type OrchestrationV2BotOrigin,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -39,6 +40,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { BotOriginReturnButton } from "../messenger/BotOriginBanner";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -60,6 +62,7 @@ interface ChatHeaderProps {
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
+  botOrigin?: OrchestrationV2BotOrigin | null | undefined;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
@@ -85,6 +88,7 @@ export const ChatHeader = memo(function ChatHeader({
   isServerThread,
   activeProject,
   parentThreadLink,
+  botOrigin,
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
@@ -423,6 +427,7 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {botOrigin ? <BotOriginReturnButton origin={botOrigin} /> : null}
     </div>
   );
 });

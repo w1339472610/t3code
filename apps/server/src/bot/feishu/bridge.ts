@@ -128,6 +128,7 @@ export interface FeishuBridge {
   }) => Effect.Effect<void, string>;
   readonly cancelRegistration: () => Effect.Effect<void>;
   readonly onBotSnapshot: (snapshot: BotSnapshot) => void;
+  readonly notifyOwner: (text: string) => Effect.Effect<void>;
   readonly dispose: () => void;
 }
 
@@ -878,6 +879,14 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
     resetOutboundTrackers();
   };
 
+  const notifyOwner = (text: string): Effect.Effect<void> => {
+    const ownerOpenId = config?.ownerOpenId ?? null;
+    if (!ownerOpenId || status !== "connected" || text.trim() === "") {
+      return Effect.void;
+    }
+    return sendTextSafe(ownerOpenId, text);
+  };
+
   return {
     loadAndAutoConnect,
     getState,
@@ -888,6 +897,7 @@ export function makeFeishuBridge(deps: FeishuBridgeDeps): FeishuBridge {
     startRegistration,
     cancelRegistration,
     onBotSnapshot,
+    notifyOwner,
     dispose,
   };
 }

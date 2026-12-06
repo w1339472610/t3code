@@ -102,4 +102,11 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
   chat_create_channel: speaks((threadId, { name }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.createChannelFromThread(threadId, name)),
   ),
+  chat_routines: speaks((threadId) => Effect.flatMap(Bot.Bot, (bot) => bot.routinesText(threadId))),
+  chat_save_routine: speaks((threadId, input) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.saveRoutineFromThread(threadId, input)),
+  ),
+  chat_delete_routine: speaks((threadId, { routine }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.deleteRoutineFromThread(threadId, routine)),
+  ),
 });

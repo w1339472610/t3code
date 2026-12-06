@@ -4,6 +4,8 @@ import type {
   BotChannel,
   BotInboxItem,
   BotMessage,
+  BotProactiveConfig,
+  BotRoutine,
   BotTask,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -25,6 +27,8 @@ export interface BotMetaState {
   readonly bindings: Readonly<Record<string, BotBinding>>;
   readonly tasks: ReadonlyArray<BotTask>;
   readonly inbox: ReadonlyArray<BotInboxItem>;
+  readonly proactive?: BotProactiveConfig;
+  readonly routines?: ReadonlyArray<BotRoutine>;
 }
 
 export interface BotStoredState extends BotMetaState {
@@ -116,6 +120,8 @@ export function makeBotStore(deps: BotStoreDeps) {
   const tasksFile = path.join(botDir, "tasks.json");
   const bindingsFile = path.join(botDir, "bindings.json");
   const inboxFile = path.join(botDir, "inbox.json");
+  const proactiveFile = path.join(botDir, "proactive.json");
+  const routinesFile = path.join(botDir, "routines.json");
   const roomsDir = path.join(botDir, "rooms");
 
   const roomDir = (channelId: string) => path.join(roomsDir, safeId(channelId));
@@ -146,6 +152,12 @@ export function makeBotStore(deps: BotStoreDeps) {
     yield* writeAtomic(tasksFile, encodePrettyJson(meta.tasks));
     yield* writeAtomic(bindingsFile, encodePrettyJson(meta.bindings));
     yield* writeAtomic(inboxFile, encodePrettyJson(meta.inbox));
+    if (meta.proactive !== undefined) {
+      yield* writeAtomic(proactiveFile, encodePrettyJson(meta.proactive));
+    }
+    if (meta.routines !== undefined) {
+      yield* writeAtomic(routinesFile, encodePrettyJson(meta.routines));
+    }
   });
 
   const appendEntry = Effect.fn("BotStore.appendEntry")(function* (
@@ -227,6 +239,8 @@ export function makeBotStore(deps: BotStoreDeps) {
     const tasks = yield* readJson<ReadonlyArray<BotTask>>(tasksFile, []);
     const bindings = yield* readJson<Readonly<Record<string, BotBinding>>>(bindingsFile, {});
     const inbox = yield* readJson<ReadonlyArray<BotInboxItem>>(inboxFile, []);
+    const proactive = yield* readJson<BotProactiveConfig | undefined>(proactiveFile, undefined);
+    const routines = yield* readJson<ReadonlyArray<BotRoutine>>(routinesFile, []);
 
     const effectiveAssistants = assistants.length > 0 ? assistants : seed(restartedAt).assistants;
     const effectiveChannels = channels.length > 0 ? channels : seed(restartedAt).channels;
@@ -247,6 +261,8 @@ export function makeBotStore(deps: BotStoreDeps) {
       bindings,
       tasks,
       inbox,
+      ...(proactive !== undefined ? { proactive } : {}),
+      routines,
       messages,
     } satisfies BotStoredState;
   });

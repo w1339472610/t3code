@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import "./messenger.css";
 import { MessengerList } from "./MessengerList";
 import { ME, type MxAssistant, type MxRoom, type MxSpace } from "./messengerModel";
 import {
@@ -112,4 +113,130 @@ it("keeps collapsing and pinning a room independent", async () => {
   togglePinRoom(room.id);
   expect(getMessengerUiState().solvedRoomIds).toContain(room.id);
   expect(getMessengerUiState().pinnedRoomIds).not.toContain(room.id);
+});
+
+it("creates a channel with the default assistant and picked assistants from the modal", async () => {
+  const lead: MxAssistant = {
+    id: "lead",
+    name: "Mira Bot",
+    tagline: "总助理",
+    canDispatch: true,
+    ink: "#3b82f6",
+    shape: "orb",
+  };
+  const dev: MxAssistant = {
+    id: "dev",
+    name: "产品研发",
+    tagline: "写代码",
+    canDispatch: false,
+    ink: "#f59e0b",
+    shape: "star",
+  };
+  const ops: MxAssistant = {
+    id: "ops",
+    name: "问题排查",
+    tagline: "排障",
+    canDispatch: false,
+    ink: "#10b981",
+    shape: "capsule",
+  };
+  const multiSpace: MxSpace = {
+    assistants: [lead, dev, ops],
+    rooms: [room],
+    messages: [],
+    now: 0,
+  };
+  const onCreateChannel = vi.fn();
+
+  await using screen = await render(
+    <MessengerList
+      space={multiSpace}
+      now={0}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={onCreateChannel}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "新建" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "创建频道" }));
+
+  const dialog = page.getByRole("dialog", { name: "新建频道" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("助手 · Mira Bot 默认在")).toBeVisible();
+
+  await userEvent.fill(dialog.getByRole("textbox", { name: "频道名称" }), "增长项目");
+  await userEvent.click(dialog.getByRole("checkbox", { name: "产品研发" }));
+  await userEvent.click(dialog.getByRole("button", { name: "创建频道" }));
+
+  expect(onCreateChannel).toHaveBeenCalledExactlyOnceWith("增长项目", ["lead", "dev"]);
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("mutes settled session avatars to grayscale until hovered", async () => {
+  const settledSpace: MxSpace = {
+    assistants: [assistant],
+    rooms: [room],
+    messages: [
+      {
+        seq: 1,
+        roomId: room.id,
+        by: assistant.id,
+        at: 1_000,
+        kind: "dispatch",
+        text: "已完成的任务",
+        task: {
+          id: "task-settled-1",
+          roomId: room.id,
+          title: "核对派活流程",
+          brief: "核对派活流程",
+          requesterId: ME,
+          doerId: assistant.id,
+          status: "done",
+          startedAt: 1_000,
+          endedAt: 2_000,
+          archived: true,
+        },
+      },
+    ],
+    now: 3_000,
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={settledSpace}
+      now={3_000}
+      roomId={room.id}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onArchiveTask={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("tab", { name: "待关注" }));
+  await userEvent.click(screen.getByRole("button", { name: /已结尾/ }));
+
+  const settledRow = screen.container.querySelector('.mx-v2-settled-row[data-settled="true"]');
+  expect(settledRow).toBeInstanceOf(HTMLElement);
+  const avatar = settledRow!.querySelector(".mx-face");
+  expect(avatar).toBeInstanceOf(HTMLElement);
+
+  await expect.poll(() => getComputedStyle(avatar!).filter).toBe("grayscale(1)");
+  await expect.poll(() => getComputedStyle(avatar!).opacity).toBe("0.4");
+
+  await userEvent.hover(settledRow!);
+
+  await expect.poll(() => getComputedStyle(avatar!).filter).toBe("grayscale(0)");
+  await expect.poll(() => getComputedStyle(avatar!).opacity).toBe("1");
 });

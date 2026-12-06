@@ -1,6 +1,7 @@
 import type {
   BotAvatarEyes,
   BotAvatarShape,
+  BotChannelAvatar,
   ChatAttachment,
   ChatImageAttachment,
 } from "@t3tools/contracts";
@@ -47,9 +48,10 @@ export interface MxRoom {
   assistantId?: string;
   /** Everyone in a channel: assistant ids and `me`. */
   members: string[];
+  avatar?: BotChannelAvatar | undefined;
   lastAt: number;
   unread: number;
-  /** A finished task's 「看着做完了：…。要归档吗？」 the person has not read yet. */
+  /** A finished task's 「看着做完了：…。要收尾吗？」 the person has not read yet. */
   unreadWrapAsk?: boolean;
 }
 
@@ -112,6 +114,13 @@ export interface MxFile {
   attachment: ChatAttachment;
 }
 
+/** A workspace or local file created or edited during a turn. */
+export interface MxFileRef {
+  path: string;
+  workspace?: string;
+  name?: string;
+}
+
 /** What leaves the input with a message: the server's handle on a file, and how to preview it here. */
 export interface MxOutgoingAttachment {
   attachment: ChatAttachment;
@@ -123,6 +132,24 @@ export interface MxChoice {
   options: Array<{ label: string; desc?: string; recommended?: boolean }>;
   /** Chosen once answered; the card then folds to one line. */
   answer?: string;
+}
+
+export interface MxDigestItem {
+  title: string;
+  meta?: string;
+  detail?: string;
+  tone?: "warn" | "error" | "info";
+  assistantId?: string;
+  channelId?: string;
+  seq?: number;
+  taskId?: string;
+}
+
+export interface MxDigest {
+  kind: "stall" | "briefing";
+  title: string;
+  summary?: string;
+  items: MxDigestItem[];
 }
 
 /** How a message is drawn beyond plain text. */
@@ -165,8 +192,10 @@ export interface MxMessage {
   reacts?: MxReaction[];
   pictures?: MxPicture[];
   files?: MxFile[];
+  fileRefs?: MxFileRef[];
   choice?: MxChoice;
-  /** The host's question under a report: 「看着做完了：…。要归档吗？」 */
+  digest?: MxDigest;
+  /** The host's question under a report: 「看着做完了：…。要收尾吗？」 */
   wrapAsk?: string;
   /** Sent on someone's behalf. */
   via?: string;
@@ -208,10 +237,19 @@ export interface MxActions {
   ): Promise<string | null>;
   openSession(taskId: string): void;
   openThreadSession?: (threadId: string, title: string, subtitle?: string) => void;
+  openAssistantSettings?: (assistantId: string) => void;
   sendToSession?: (threadId: string, title: string, text: string) => void;
   recallMessage?: (roomId: string, seq: number) => void;
   deleteMessage?: (roomId: string, seq: number) => void;
-  createChannel?: (name: string) => void;
+  createChannel?: (name: string, memberIds?: ReadonlyArray<string>) => void;
+  updateChannelMembers?: (roomId: string, memberIds: ReadonlyArray<string>) => void;
+  updateChannel?: (
+    roomId: string,
+    patch: {
+      readonly name?: string;
+      readonly avatar?: BotChannelAvatar | null;
+    },
+  ) => void;
   stopTurn?: (roomId: string, seq: number) => void;
   retryTurn?: (roomId: string, seq: number) => void;
 }
@@ -271,6 +309,17 @@ export function roomMessages(space: MxSpace, roomId: string, thread?: number): M
       thread === undefined ? message.thread === undefined : message.thread === thread,
     )
     .sort((left, right) => left.seq - right.seq);
+}
+
+/** Highest message sequence in a room across main-flow messages and thread replies. */
+export function roomLatestSeq(space: MxSpace, roomId: string): number {
+  let max = 0;
+  for (const message of space.messages) {
+    if (message.roomId === roomId && message.seq > max) {
+      max = message.seq;
+    }
+  }
+  return max;
 }
 
 /** The replies a message has in its topic. */

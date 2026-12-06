@@ -5,8 +5,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
+import { splitBotMentions } from "@t3tools/shared/botMentions";
 import { PencilIcon, PaperclipIcon, QuoteIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import {
@@ -36,12 +37,18 @@ import { Button } from "~/components/ui/button";
 import { useDictationShortcut } from "~/speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { formatBytes } from "~/lib/formatBytes";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { prepareImages, sortAttachmentFiles, toFileAttachment } from "./composerInput";
 import { MentionPicker } from "./MentionPicker";
+import {
+  MessengerPromptEditor,
+  type ActiveEditorMention,
+  type MessengerPromptEditorHandle,
+} from "./MessengerPromptEditor";
 import { useFlash } from "./messengerContext";
 import {
   assistantOf,
@@ -57,14 +64,12 @@ import {
 } from "./messengerModel";
 import {
   assistantMentions,
-  insertMention,
+  fileMentions,
   matchMentions,
-  mentionAt,
   mentionKinds,
   mentionSections,
   sessionMentions,
   topicMentions,
-  type Mention,
   type MentionItem,
   type MentionScope,
 } from "./mentions";
@@ -74,6 +79,18 @@ const CARET_KEYS = new Set(["Home", "End"]);
 const FILE_REF_INSERT_PATTERN = /^@文件\[([^\]\n]+)\]\s*$/;
 
 type StagedQuote = { readonly id: string; readonly text: string };
+
+type MentionPickerState = {
+  readonly mention: ActiveEditorMention | null;
+  readonly scope: MentionScope;
+  readonly picked: number;
+};
+
+const EMPTY_MENTION_PICKER: MentionPickerState = {
+  mention: null,
+  scope: "all",
+  picked: -1,
+};
 
 const QUOTE_LABEL_LENGTH = 64;
 
@@ -96,7 +113,7 @@ function fileRefName(filePath: string): string {
 }
 
 /** What the arrows start from: the top match once something is typed, else the first row of a tab. */
-const restHighlight = (next: Mention | null, scope: MentionScope): number =>
+const restHighlight = (next: ActiveEditorMention | null, scope: MentionScope): number =>
   next !== null && (next.query !== "" || scope !== "all") ? 0 : -1;
 
 /** What the demo sends instead of an upload: the shape alone, nothing stored. */
@@ -136,18 +153,18 @@ export function MessengerComposer(props: {
   readonly thread?: number;
   /** Quotes someone's highlighted text into this input. */
   readonly onQuoteRef?: (quote: (text: string) => boolean) => void;
+  /** Registers the channel composer's assistant-mention callback. */
+  readonly onAssistantMentionRef?: (mention: (assistantId: string) => boolean) => void;
   /** Put in front of every message: the assistant a topic is with. */
   readonly prefix?: string;
 }) {
-  const { space, room, actions, onQuoteRef } = props;
+  const { space, room, actions, onQuoteRef, onAssistantMentionRef } = props;
   const flash = useFlash();
   const pickerId = useId();
   const { resolvedTheme } = useTheme();
   const stageBackdropVariant = useSidebarStageBackdropVariant(useEnvironmentIdentificationMode());
   const [text, setText] = useState(props.prefix ?? "");
-  const [mention, setMention] = useState<Mention | null>(null);
-  const [scope, setScope] = useState<MentionScope>("all");
-  const [picked, setPicked] = useState(-1);
+  const [picker, setPicker] = useState<MentionPickerState>(EMPTY_MENTION_PICKER);
   const [images, setImages] = useState<ComposerImageAttachment[]>([]);
   const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
   const [sending, setSending] = useState(false);
@@ -155,8 +172,11 @@ export function MessengerComposer(props: {
   const [stagedQuotes, setStagedQuotes] = useState<ReadonlyArray<StagedQuote>>([]);
   const [editingQuote, setEditingQuote] = useState<{ id: string; text: string } | null>(null);
   const quoteIdRef = useRef(0);
-  const field = useRef<HTMLTextAreaElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<MessengerPromptEditorHandle>(null);
+  const editorWrapRef = useRef<HTMLDivElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
+  const knownAssistants = new Set(space.assistants.map((assistant) => assistant.name));
   const composerHandleRef = useComposerHandleContext();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
@@ -172,35 +192,49 @@ export function MessengerComposer(props: {
       const upload = uploadsByImageId[item.id];
       return upload?.environmentId !== environmentId || upload?.status !== "ready";
     });
+  const channelAssistants =
+    room.kind === "channel"
+      ? space.assistants.filter((assistant) => room.members.includes(assistant.id))
+      : space.assistants;
   // A private chat goes to one assistant; naming another there would reroute the message.
   const items: ReadonlyArray<MentionItem> = [
     ...(room.kind === "channel" || props.thread !== undefined
-      ? assistantMentions(space.assistants)
+      ? assistantMentions(channelAssistants)
       : []),
     ...sessionMentions(props.sessions),
     ...topicMentions(spaceTasks(space)),
+    ...fileMentions(space, room),
   ];
   const scopes: ReadonlyArray<MentionScope> = ["all", ...mentionKinds(items)];
-  const activeScope = scopes.includes(scope) ? scope : "all";
-  const open = mention !== null && items.length > 0;
-  const sections = open ? mentionSections(matchMentions(items, mention.query), activeScope) : [];
+  const activeScope = scopes.includes(picker.scope) ? picker.scope : "all";
+  const open = picker.mention !== null && items.length > 0;
+  const sections = open
+    ? mentionSections(matchMentions(items, picker.mention.query), activeScope)
+    : [];
   const rows = sections.flatMap((section) => section.items);
 
-  /** Reads the `@` at the caret; a new one starts over from the 全部 tab. */
-  const readMention = (value: string, caret: number) => {
-    const next = mentionAt(value, caret);
-    const fresh = next === null || next.from !== mention?.from;
-    setText(value);
-    setMention(next);
-    const nextScope = fresh ? "all" : activeScope;
-    setScope(nextScope);
-    setPicked(restHighlight(next, nextScope));
+  const clearMention = () => {
+    setPicker((current) => ({ ...current, mention: null, picked: -1 }));
   };
 
-  /** Grows the field with its text, up to a point. */
-  const fit = (element: HTMLTextAreaElement) => {
-    element.style.height = "auto";
-    element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+  const syncMention = (next: ActiveEditorMention | null, resetHighlight = true) => {
+    setPicker((current) => {
+      const fresh = next === null || next.from !== current.mention?.from;
+      if (fresh) {
+        return { mention: next, scope: "all", picked: restHighlight(next, "all") };
+      }
+      const nextScope = scopes.includes(current.scope) ? current.scope : "all";
+      return {
+        mention: next,
+        scope: nextScope,
+        picked: resetHighlight ? restHighlight(next, nextScope) : current.picked,
+      };
+    });
+  };
+
+  const handleTextChange = (value: string, next: ActiveEditorMention | null) => {
+    setText(value);
+    syncMention(next, true);
   };
 
   const speech = useEnvironmentSpeechInput({
@@ -209,22 +243,21 @@ export function MessengerComposer(props: {
     label: room.title,
     disabled: sending,
     readDraft: () => {
-      const element = field.current;
-      const cursor = element?.selectionStart ?? text.length;
+      const snapshot = editorRef.current?.readSelection();
+      if (!snapshot) {
+        return { text, selection: { start: text.length, end: text.length } };
+      }
       return {
-        text: element?.value ?? text,
-        selection: { start: cursor, end: element?.selectionEnd ?? cursor },
+        text: snapshot.text,
+        selection: { start: snapshot.start, end: snapshot.end },
       };
     },
     commitDraft: (nextText, selection) => {
-      setMention(null);
+      clearMention();
       setText(nextText);
+      editorRef.current?.setText(nextText, selection);
       requestAnimationFrame(() => {
-        const element = field.current;
-        if (!element) return;
-        element.focus({ preventScroll: true });
-        element.setSelectionRange(selection.start, selection.end);
-        fit(element);
+        editorRef.current?.focus();
       });
     },
   });
@@ -234,7 +267,7 @@ export function MessengerComposer(props: {
     disabled: sending,
     terminalOpen: false,
     modelPickerOpen: false,
-    targetRef: field,
+    targetRef: editorWrapRef,
   });
 
   const takeFiles = async (pickedFiles: ReadonlyArray<File>) => {
@@ -290,25 +323,12 @@ export function MessengerComposer(props: {
             : [...current, { path, name: fileRefName(path) }],
         );
         requestAnimationFrame(() => {
-          field.current?.focus();
+          editorRef.current?.focus();
         });
         return true;
       }
-      const needsSpace =
-        options?.ensureLeadingBoundary === true &&
-        text.length > 0 &&
-        !/\s$/.test(text) &&
-        !/^\s/.test(insertion);
-      const nextValue = `${text}${needsSpace ? " " : ""}${insertion}`;
-      setMention(null);
-      setText(nextValue);
-      requestAnimationFrame(() => {
-        const el = field.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(nextValue.length, nextValue.length);
-        fit(el);
-      });
+      clearMention();
+      editorRef.current?.insertTextAtEnd(insertion, options);
       return true;
     },
   );
@@ -328,8 +348,24 @@ export function MessengerComposer(props: {
     ]);
     setEditingQuote(null);
     requestAnimationFrame(() => {
-      field.current?.focus();
+      editorRef.current?.focus();
     });
+    return true;
+  });
+
+  const addAssistantMentionStable = useStableCallback((assistantId: string) => {
+    if (room.kind !== "channel") return false;
+    const assistant = space.assistants.find((candidate) => candidate.id === assistantId);
+    if (assistant === undefined) return false;
+    const draft = editorRef.current?.getText() ?? text;
+    const alreadyMentioned = splitBotMentions(draft).some(
+      (part) => part.type === "name" && part.name === assistant.name,
+    );
+    if (alreadyMentioned) {
+      editorRef.current?.focusAtEnd();
+      return false;
+    }
+    editorRef.current?.insertTextAtEnd(`@${assistant.name} `, { ensureLeadingBoundary: true });
     return true;
   });
 
@@ -346,25 +382,15 @@ export function MessengerComposer(props: {
       );
     }
     setEditingQuote(null);
-    requestAnimationFrame(() => {
-      field.current?.focus();
-    });
+    editorRef.current?.focus();
   };
 
   const focusAtEndStable = useStableCallback(() => {
-    const el = field.current;
-    if (!el) return;
-    el.focus();
-    const end = el.value.length;
-    el.setSelectionRange(end, end);
+    editorRef.current?.focusAtEnd();
   });
 
   const focusAtStable = useStableCallback((cursor: number) => {
-    const el = field.current;
-    if (!el) return;
-    el.focus();
-    const clamped = Math.max(0, Math.min(cursor, el.value.length));
-    el.setSelectionRange(clamped, clamped);
+    editorRef.current?.focusAt(cursor);
   });
 
   const getAttachmentTargetKeyStable = useStableCallback(
@@ -372,8 +398,10 @@ export function MessengerComposer(props: {
   );
 
   const readSnapshotStable = useStableCallback(() => {
-    const cursor = field.current?.selectionStart ?? text.length;
-    return { value: text, cursor, expandedCursor: cursor, contextIds: [] };
+    const snapshot = editorRef.current?.readSelection();
+    const value = snapshot?.text ?? text;
+    const cursor = snapshot?.start ?? value.length;
+    return { value, cursor, expandedCursor: cursor, contextIds: [] };
   });
 
   const getSendContextStable = useStableCallback(() => ({
@@ -414,7 +442,7 @@ export function MessengerComposer(props: {
     toggleModelPicker: () => {},
     openControl: () => {},
     isModelPickerOpen: () => false,
-    isCaretAtStart: () => (field.current?.selectionStart ?? 0) === 0,
+    isCaretAtStart: () => editorRef.current?.isCaretAtStart() ?? true,
     compactContext: () => {},
     readSnapshot: readSnapshotStable,
     resetCursorState: () => {},
@@ -447,22 +475,21 @@ export function MessengerComposer(props: {
     onQuoteRef?.(addQuoteStable);
   }, [addQuoteStable, onQuoteRef]);
 
-  const choose = (index: number) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the mention callback before message actions can read it
+  useEffect(() => {
+    onAssistantMentionRef?.(addAssistantMentionStable);
+  }, [addAssistantMentionStable, onAssistantMentionRef]);
+
+  const choose = (index: number, activeMention?: ActiveEditorMention | null) => {
     const item = rows[index];
+    const mention = activeMention === undefined ? picker.mention : activeMention;
     if (mention === null || item === undefined) return;
-    const next = insertMention(text, mention, item, field.current?.selectionStart ?? text.length);
-    setMention(null);
-    setText(next.text);
-    requestAnimationFrame(() => {
-      field.current?.focus();
-      field.current?.setSelectionRange(next.caret, next.caret);
-      if (field.current) fit(field.current);
-    });
+    clearMention();
+    editorRef.current?.insertMention(mention.from, mention.to, item);
   };
 
   const changeScope = (next: MentionScope) => {
-    setScope(next);
-    setPicked(0);
+    setPicker((current) => ({ ...current, scope: next, picked: 0 }));
   };
 
   const send = async (options?: { readonly afterDictation?: boolean }) => {
@@ -473,7 +500,8 @@ export function MessengerComposer(props: {
       });
       return;
     }
-    const trimmed = text.trim();
+    const draft = editorRef.current?.getText() ?? text;
+    const trimmed = draft.trim();
     if (
       trimmed === "" &&
       staged.length === 0 &&
@@ -492,7 +520,7 @@ export function MessengerComposer(props: {
         : quoted.length === 0
           ? refsPrefix
           : `${refsPrefix} ${quoted}`;
-    setMention(null);
+    clearMention();
     let carried: ReadonlyArray<MxOutgoingAttachment>;
     if (environmentId !== null) {
       const uploaded = getUploadedAttachments({ environmentId, images: staged });
@@ -524,7 +552,9 @@ export function MessengerComposer(props: {
       flash(failure);
       return;
     }
-    setText(props.prefix ?? "");
+    const nextInitial = props.prefix ?? "";
+    setText(nextInitial);
+    editorRef.current?.setText(nextInitial);
     setImages([]);
     setFiles([]);
     setFileRefs([]);
@@ -532,54 +562,67 @@ export function MessengerComposer(props: {
     setEditingQuote(null);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (open) {
+  const onKeyDown = (event: KeyboardEvent, active: ActiveEditorMention | null): boolean => {
+    if (event.isComposing) return false;
+    if (active !== null) {
       if (rows.length > 0) {
         if (event.key === "ArrowDown") {
           event.preventDefault();
-          setPicked((index) => (index < 0 ? 0 : (index + 1) % rows.length));
-          return;
+          setPicker((current) => ({
+            ...current,
+            mention: active,
+            picked: current.picked < 0 ? 0 : (current.picked + 1) % rows.length,
+          }));
+          return true;
         }
         if (event.key === "ArrowUp") {
           event.preventDefault();
-          setPicked((index) =>
-            index < 0 ? rows.length - 1 : (index - 1 + rows.length) % rows.length,
-          );
-          return;
+          setPicker((current) => ({
+            ...current,
+            mention: active,
+            picked:
+              current.picked < 0
+                ? rows.length - 1
+                : (current.picked - 1 + rows.length) % rows.length,
+          }));
+          return true;
         }
         if (event.key === "Enter" || event.key === "Tab") {
           event.preventDefault();
-          choose(Math.min(Math.max(picked, 0), rows.length - 1));
-          return;
+          choose(Math.min(Math.max(picker.picked, 0), rows.length - 1), active);
+          return true;
         }
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setMention(null);
-        return;
+        clearMention();
+        return true;
       }
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         const step = event.key === "ArrowRight" ? 1 : scopes.length - 1;
-        if (mention?.query === "" && scopes.length > 1) {
+        if (active.query === "" && scopes.length > 1) {
           event.preventDefault();
-          changeScope(scopes[(scopes.indexOf(activeScope) + step) % scopes.length] ?? "all");
-          return;
+          setPicker((current) => {
+            const currentScope = scopes.includes(current.scope) ? current.scope : "all";
+            return {
+              mention: active,
+              scope: scopes[(scopes.indexOf(currentScope) + step) % scopes.length] ?? "all",
+              picked: 0,
+            };
+          });
+          return true;
         }
-        setMention(null);
-        return;
+        clearMention();
+        return false;
       }
-      if (CARET_KEYS.has(event.key)) setMention(null);
+      if (CARET_KEYS.has(event.key)) clearMention();
     }
     if (event.key === "Escape" && speech.blocksSubmission) {
       event.preventDefault();
       speech.cancel();
-      return;
+      return true;
     }
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      void send();
-    }
+    return false;
   };
 
   const placeholder =
@@ -593,19 +636,38 @@ export function MessengerComposer(props: {
       fileRefs.length > 0 ||
       stagedQuotes.length > 0);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes composer tray DOM size to keep --mx-composer-height synced on the parent container
+  useEffect(() => {
+    const tray = trayRef.current;
+    const parent = tray?.parentElement;
+    if (tray === null || parent === null || parent === undefined) return;
+    const syncHeight = () => {
+      const height = Math.ceil(tray.getBoundingClientRect().height);
+      if (height > 0) {
+        parent.style.setProperty("--mx-composer-height", `${height}px`);
+      }
+    };
+    syncHeight();
+    const unobserve = observeResize(tray, syncHeight);
+    return () => {
+      unobserve();
+      parent.style.removeProperty("--mx-composer-height");
+    };
+  }, []);
+
   return (
-    <div className="mx-composer-tray">
-      {open && mention !== null && (
+    <div className="mx-composer-tray" ref={trayRef}>
+      {open && picker.mention !== null && (
         <MentionPicker
           id={pickerId}
           sections={sections}
           scopes={scopes}
           scope={activeScope}
-          picked={picked}
+          picked={picker.picked}
           assistantOf={(id) => assistantOf(space, id)}
           onScope={changeScope}
           onPick={choose}
-          onHover={setPicked}
+          onHover={(index) => setPicker((current) => ({ ...current, picked: index }))}
         />
       )}
       {props.replyTo !== undefined && props.replyTo !== null && (
@@ -678,7 +740,7 @@ export function MessengerComposer(props: {
           )}
         </div>
       )}
-      <ComposerSurface.Shell className="max-w-none">
+      <ComposerSurface.Shell>
         <ComposerSurface.Host>
           <div className="mx-composer">
             {fileRefs.length > 0 && (
@@ -795,42 +857,31 @@ export function MessengerComposer(props: {
                 })}
               </div>
             )}
-            <textarea
-              ref={field}
-              rows={1}
-              role="combobox"
-              aria-autocomplete="list"
-              aria-expanded={open}
-              aria-controls={open ? pickerId : undefined}
-              aria-activedescendant={open && picked >= 0 ? `${pickerId}-${picked}` : undefined}
-              data-thread={props.thread !== undefined || undefined}
-              placeholder={placeholder}
-              value={text}
-              onChange={(event) => {
-                fit(event.currentTarget);
-                readMention(event.target.value, event.target.selectionStart);
-              }}
-              onKeyDown={onKeyDown}
-              onClick={(event) => readMention(text, event.currentTarget.selectionStart)}
-              onPaste={(event) => {
-                const pasted = Array.from(event.clipboardData.files);
-                if (pasted.length > 0) {
-                  event.preventDefault();
-                  void takeFiles(pasted);
-                }
-              }}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                void takeFiles(Array.from(event.dataTransfer.files));
-              }}
-              onFocus={() => {
-                if (composerHandleRef) {
-                  composerHandleRef.current = composerHandle;
-                }
-              }}
-              onBlur={() => setMention(null)}
-            />
+            <div ref={editorWrapRef}>
+              <MessengerPromptEditor
+                ref={editorRef}
+                initialText={props.prefix ?? ""}
+                knownAssistants={knownAssistants}
+                placeholder={placeholder}
+                isEmpty={text.length === 0}
+                thread={props.thread}
+                open={open}
+                pickerId={pickerId}
+                picked={picker.picked}
+                onTextChange={handleTextChange}
+                onMentionChange={(next) => syncMention(next, false)}
+                onKeyDown={onKeyDown}
+                onSend={() => void send()}
+                onPasteFiles={(pasted) => void takeFiles(pasted)}
+                onDropFiles={(dropped) => void takeFiles(dropped)}
+                onFocus={() => {
+                  if (composerHandleRef) {
+                    composerHandleRef.current = composerHandle;
+                  }
+                }}
+                onBlur={() => clearMention()}
+              />
+            </div>
             {speech.preview ? (
               <p
                 aria-label="实时转写"
@@ -855,74 +906,73 @@ export function MessengerComposer(props: {
               >
                 <PaperclipIcon className="translate-y-px" />
               </Button>
-              <span className="mx-hint">
-                <kbd>⇧↵</kbd> 换行
-              </span>
-              {speech.state.phase !== "idle" ? (
-                <ComposerSpeechRecordingPill
-                  state={speech.state}
-                  progress={null}
-                  finishShortcutLabel={dictationShortcutLabel}
-                  cancelShortcutLabel="Esc"
-                  level={speech.level}
-                  recordingStartedAt={speech.recordingStartedAt}
-                  disabled={sending}
-                  onStart={() => void speech.start()}
-                  onStop={() => void speech.stop()}
-                  onCancel={speech.cancel}
-                  onSkipPostProcessing={speech.skipPostProcessing}
-                />
-              ) : null}
-              {speech.available ? (
-                <ComposerSpeechButton
-                  state={speech.state}
-                  shortcutLabel={dictationShortcutLabel}
-                  disabled={sending}
-                  onStart={() => void speech.start()}
-                />
-              ) : null}
-              <VoiceInputSetup
-                environmentId={speech.transcriptionEnvironmentId}
-                open={speech.setup.open}
-                step={speech.setup.step}
-                status={speech.status}
-                model={speech.setup.model}
-                language={speech.setup.language}
-                downloading={speech.setup.downloading}
-                error={speech.setup.error}
-                onOpenChange={speech.setup.setOpen}
-                onRetryCatalog={speech.setup.retryCatalog}
-                onDownload={() => void speech.setup.download()}
-                onCancelDownload={() => void speech.setup.cancelDownload()}
-                onStartRecording={() => void speech.setup.startRecording()}
-              />
-              <button
-                type="button"
-                className={cn(
-                  "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-                  stageBackdropVariant
-                    ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-                    : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-                )}
-                aria-label="发送"
-                disabled={!canSubmit}
-                onClick={() => void send()}
-              >
-                {stageBackdropVariant ? (
-                  <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-                    <StageBackdropButtonArt variant={stageBackdropVariant} />
-                  </span>
-                ) : null}
-                <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path
-                    d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+              <div className="ms-auto flex items-center gap-1">
+                {speech.state.phase !== "idle" ? (
+                  <ComposerSpeechRecordingPill
+                    state={speech.state}
+                    progress={null}
+                    finishShortcutLabel={dictationShortcutLabel}
+                    cancelShortcutLabel="Esc"
+                    level={speech.level}
+                    recordingStartedAt={speech.recordingStartedAt}
+                    disabled={sending}
+                    onStart={() => void speech.start()}
+                    onStop={() => void speech.stop()}
+                    onCancel={speech.cancel}
+                    onSkipPostProcessing={speech.skipPostProcessing}
                   />
-                </svg>
-              </button>
+                ) : null}
+                {speech.available ? (
+                  <ComposerSpeechButton
+                    state={speech.state}
+                    shortcutLabel={dictationShortcutLabel}
+                    disabled={sending}
+                    onStart={() => void speech.start()}
+                  />
+                ) : null}
+                <VoiceInputSetup
+                  environmentId={speech.transcriptionEnvironmentId}
+                  open={speech.setup.open}
+                  step={speech.setup.step}
+                  status={speech.status}
+                  model={speech.setup.model}
+                  language={speech.setup.language}
+                  downloading={speech.setup.downloading}
+                  error={speech.setup.error}
+                  onOpenChange={speech.setup.setOpen}
+                  onRetryCatalog={speech.setup.retryCatalog}
+                  onDownload={() => void speech.setup.download()}
+                  onCancelDownload={() => void speech.setup.cancelDownload()}
+                  onStartRecording={() => void speech.setup.startRecording()}
+                />
+                <button
+                  type="button"
+                  className={cn(
+                    "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                    stageBackdropVariant
+                      ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                      : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+                  )}
+                  aria-label="发送"
+                  disabled={!canSubmit}
+                  onClick={() => void send()}
+                >
+                  {stageBackdropVariant ? (
+                    <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
+                      <StageBackdropButtonArt variant={stageBackdropVariant} />
+                    </span>
+                  ) : null}
+                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path
+                      d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              </div>
             </div>
           </div>
         </ComposerSurface.Host>

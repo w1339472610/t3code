@@ -71,12 +71,37 @@ export type BotAssistant = typeof BotAssistant.Type;
 export const BotChannelKind = Schema.Literals(["dm", "channel"]);
 export type BotChannelKind = typeof BotChannelKind.Type;
 
+export const BotChannelAvatar = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("cluster"),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text"),
+    text: Schema.optionalKey(Schema.String),
+    ink: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("emoji"),
+    emoji: Schema.String,
+    ink: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("image"),
+    image: Schema.String,
+  }),
+]);
+export type BotChannelAvatar = typeof BotChannelAvatar.Type;
+
 export const BotChannel = Schema.Struct({
   id: Schema.String,
   name: TrimmedNonEmptyString,
   kind: Schema.optionalKey(BotChannelKind),
   /** The assistant this private chat is with, when `kind === "dm"`. */
   assistantId: Schema.optionalKey(BotAssistantId),
+  /** Assistants in this channel, when `kind === "channel"`. Omitted means all assistants. */
+  memberIds: Schema.optionalKey(Schema.Array(BotAssistantId)),
+  /** Custom channel avatar; omitted uses the default (cluster for lobby, first-char tile otherwise). */
+  avatar: Schema.optionalKey(BotChannelAvatar),
   /** Highest message `seq` the person has read in this channel. */
   readSeq: Schema.optionalKey(Schema.Number),
   createdAt: IsoDateTime,
@@ -130,7 +155,7 @@ export const BotMessageCard = Schema.Struct({
   waiting: Schema.optionalKey(Schema.Boolean),
   /** Elapsed time in ms, persisted when the turn ends. */
   tookMs: Schema.optionalKey(Schema.Number),
-  /** Why the task looks finished, for 「看着做完了：…。要归档吗？」. */
+  /** Why the task looks finished, for 「看着做完了：…。要收尾吗？」. */
   wrapReason: Schema.optionalKey(Schema.String),
   taskId: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
@@ -164,6 +189,38 @@ export const BotChoiceCard = Schema.Struct({
 });
 export type BotChoiceCard = typeof BotChoiceCard.Type;
 
+export const BotDigestItemTone = Schema.Literals(["warn", "error", "info"]);
+export type BotDigestItemTone = typeof BotDigestItemTone.Type;
+
+export const BotDigestItem = Schema.Struct({
+  title: Schema.String,
+  /** Short right-aligned meta badge, e.g. 「等待 9 小时」 or 「待拍板」. */
+  meta: Schema.optionalKey(Schema.String),
+  /** Optional secondary line explaining the item. */
+  detail: Schema.optionalKey(Schema.String),
+  tone: Schema.optionalKey(BotDigestItemTone),
+  assistantId: Schema.optionalKey(Schema.String),
+  channelId: Schema.optionalKey(Schema.String),
+  seq: Schema.optionalKey(Schema.Number),
+  taskId: Schema.optionalKey(Schema.String),
+});
+export type BotDigestItem = typeof BotDigestItem.Type;
+
+export const BotDigestCard = Schema.Struct({
+  kind: Schema.Literals(["stall", "briefing"]),
+  title: Schema.String,
+  summary: Schema.optionalKey(Schema.String),
+  items: Schema.Array(BotDigestItem),
+});
+export type BotDigestCard = typeof BotDigestCard.Type;
+
+export const BotFileRef = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  workspace: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotFileRef = typeof BotFileRef.Type;
+
 export const BotMessage = Schema.Struct({
   seq: Schema.Number,
   channelId: Schema.String,
@@ -174,6 +231,8 @@ export const BotMessage = Schema.Struct({
   text: Schema.String,
   /** Pictures and files sent with it. An upload's id is replaced by the copy the assistant's thread keeps. */
   attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
+  /** Workspace/local files created or edited during this turn, for the channel's files drawer. */
+  files: Schema.optionalKey(Schema.Array(BotFileRef)),
   /** The message this one answers. */
   replyTo: Schema.optionalKey(Schema.Number),
   /** All request seqs answered together when multiple consecutive messages were batched in one turn. */
@@ -183,6 +242,7 @@ export const BotMessage = Schema.Struct({
   mentions: Schema.Array(Schema.String),
   card: Schema.optionalKey(BotMessageCard),
   choice: Schema.optionalKey(BotChoiceCard),
+  digest: Schema.optionalKey(BotDigestCard),
   reacts: Schema.optionalKey(Schema.Array(BotReaction)),
   /** Several messages reached the assistant in one turn; the answer is on the first. */
   joinedInto: Schema.optionalKey(Schema.Number),
@@ -291,6 +351,66 @@ export const BotFeishuState = Schema.Struct({
 });
 export type BotFeishuState = typeof BotFeishuState.Type;
 
+export const BotProactiveInterruptedAction = Schema.Literals(["auto_resume", "notify", "ignore"]);
+export type BotProactiveInterruptedAction = typeof BotProactiveInterruptedAction.Type;
+
+export const BotProactiveStallAction = Schema.Literals(["notify", "briefing", "ignore"]);
+export type BotProactiveStallAction = typeof BotProactiveStallAction.Type;
+
+export const BotProactiveBriefingDays = Schema.Literals(["weekdays", "daily"]);
+export type BotProactiveBriefingDays = typeof BotProactiveBriefingDays.Type;
+
+export const BotProactiveConfig = Schema.Struct({
+  enabled: Schema.Boolean,
+  briefingEnabled: Schema.Boolean,
+  briefingTime: Schema.String,
+  briefingDays: BotProactiveBriefingDays,
+  onInterrupted: BotProactiveInterruptedAction,
+  onStall: BotProactiveStallAction,
+  stallMinutes: Schema.Number,
+  systemAlerts: Schema.Boolean,
+  quietEnabled: Schema.Boolean,
+  quietStart: Schema.String,
+  quietEnd: Schema.String,
+  syncFeishu: Schema.Boolean,
+  backgroundModel: Schema.NullOr(BotModelSelection),
+  dailyRunLimit: Schema.Number,
+  todayRuns: Schema.optionalKey(Schema.Number),
+  todayDate: Schema.optionalKey(Schema.String),
+});
+export type BotProactiveConfig = typeof BotProactiveConfig.Type;
+
+export const BotRoutineScheduleKind = Schema.Literals(["daily", "weekdays", "weekly", "interval"]);
+export type BotRoutineScheduleKind = typeof BotRoutineScheduleKind.Type;
+
+export const BotRoutineDelivery = Schema.Literals(["dm", "channel"]);
+export type BotRoutineDelivery = typeof BotRoutineDelivery.Type;
+
+export const BotRoutineRunStatus = Schema.Literals(["running", "delivered", "silent", "failed"]);
+export type BotRoutineRunStatus = typeof BotRoutineRunStatus.Type;
+
+export const BotRoutine = Schema.Struct({
+  id: Schema.String,
+  assistantId: BotAssistantId,
+  name: TrimmedNonEmptyString,
+  prompt: TrimmedNonEmptyString,
+  scheduleKind: BotRoutineScheduleKind,
+  time: Schema.optionalKey(Schema.String),
+  weekday: Schema.optionalKey(Schema.Number),
+  intervalMinutes: Schema.optionalKey(Schema.Number),
+  quiet: Schema.Boolean,
+  delivery: BotRoutineDelivery,
+  deliveryChannelId: Schema.optionalKey(Schema.String),
+  syncFeishu: Schema.Boolean,
+  enabled: Schema.Boolean,
+  lastRunAt: Schema.optionalKey(IsoDateTime),
+  lastStatus: Schema.optionalKey(BotRoutineRunStatus),
+  lastSummary: Schema.optionalKey(Schema.String),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotRoutine = typeof BotRoutine.Type;
+
 export const BotSnapshot = Schema.Struct({
   seq: Schema.Number,
   assistants: Schema.Array(BotAssistant),
@@ -303,6 +423,10 @@ export const BotSnapshot = Schema.Struct({
   notes: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Self-built Feishu / Lark bot connection state. */
   feishu: Schema.optionalKey(BotFeishuState),
+  /** Space-level proactive watchdog & daily briefing configuration. */
+  proactive: Schema.optionalKey(BotProactiveConfig),
+  /** Bot-level recurring routines. */
+  routines: Schema.optionalKey(Schema.Array(BotRoutine)),
 });
 export type BotSnapshot = typeof BotSnapshot.Type;
 
@@ -320,7 +444,18 @@ export const BotCommand = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("saveAssistant"), assistant: BotAssistant }),
   Schema.Struct({ type: Schema.Literal("deleteAssistant"), id: BotAssistantId }),
-  Schema.Struct({ type: Schema.Literal("createChannel"), name: TrimmedNonEmptyString }),
+  Schema.Struct({
+    type: Schema.Literal("createChannel"),
+    name: TrimmedNonEmptyString,
+    memberIds: Schema.optionalKey(Schema.Array(BotAssistantId)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("updateChannel"),
+    channelId: Schema.String,
+    name: Schema.optionalKey(TrimmedNonEmptyString),
+    memberIds: Schema.optionalKey(Schema.Array(BotAssistantId)),
+    avatar: Schema.optionalKey(Schema.NullOr(BotChannelAvatar)),
+  }),
   Schema.Struct({ type: Schema.Literal("openDm"), assistantId: BotAssistantId }),
   Schema.Struct({
     type: Schema.Literal("markRead"),
@@ -400,6 +535,23 @@ export const BotCommand = Schema.Union([
     assistantId: Schema.optionalKey(BotAssistantId),
   }),
   Schema.Struct({ type: Schema.Literal("feishuRegistrationCancel") }),
+  Schema.Struct({
+    type: Schema.Literal("saveProactive"),
+    config: BotProactiveConfig,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("saveRoutine"),
+    routine: BotRoutine,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("deleteRoutine"),
+    id: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("runRoutineNow"),
+    id: Schema.String,
+  }),
+  Schema.Struct({ type: Schema.Literal("triggerBriefingNow") }),
 ]);
 export type BotCommand = typeof BotCommand.Type;
 

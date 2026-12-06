@@ -75,6 +75,7 @@ export type DesktopIpcError = typeof DesktopIpcError.Type;
 
 export interface DesktopIpcMethod<E, R> {
   readonly channel: string;
+  readonly skipMainSenderGuard?: boolean;
   readonly handler: (raw: unknown, event?: DesktopIpcInvokeEvent) => Effect.Effect<unknown, E, R>;
 }
 
@@ -103,6 +104,7 @@ export const make = (
   DesktopIpc.of({
     handle: Effect.fn("desktop.ipc.registerInvoke")(function* <E, R>({
       channel,
+      skipMainSenderGuard = false,
       handler,
     }: DesktopIpcMethod<E, R>) {
       yield* Effect.annotateCurrentSpan({ channel });
@@ -117,7 +119,7 @@ export const make = (
               runPromise(
                 Effect.gen(function* () {
                   yield* Effect.annotateCurrentSpan({ channel });
-                  if (!(yield* isTrustedSender(event))) {
+                  if (!skipMainSenderGuard && !(yield* isTrustedSender(event))) {
                     return yield* new DesktopIpcUntrustedSenderError({ channel });
                   }
                   return yield* handler(raw, event);
@@ -215,6 +217,7 @@ export interface DesktopIpcMethodRegistration<
   ResultEncodingServices = never,
 > {
   readonly channel: string;
+  readonly skipMainSenderGuard?: boolean;
   readonly payload: Schema.Codec<
     Payload,
     EncodedPayload,
@@ -263,6 +266,7 @@ export const makeIpcMethod = <
 
   return {
     channel: method.channel,
+    skipMainSenderGuard: method.skipMainSenderGuard ?? false,
     handler: (raw, event) =>
       decode(raw).pipe(
         Effect.flatMap((input) => method.handler(input, event)),

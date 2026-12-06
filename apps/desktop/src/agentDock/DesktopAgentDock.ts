@@ -260,7 +260,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-    const dockUrl = `${getDesktopOrigin(environment.isDevelopment)}/agent-dock`;
+    const dockUrl = `${getDesktopOrigin(environment.isDevelopment)}/#/agent-dock`;
     void overlay.loadURL(dockUrl).catch((error) => {
       void runPromise(Effect.logWarning("Failed to load agent dock overlay URL", error));
     });

@@ -7,7 +7,15 @@ import type {
 import { CheckIcon, PlusIcon, SaveIcon, ShuffleIcon, UploadIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
-import { BLOUB_EYES, BLOUB_PALETTE, BLOUB_VARIANTS, BloubSvg, BotFace, botLook } from "./Faces";
+import {
+  BLOUB_EYES,
+  BLOUB_PALETTE,
+  BLOUB_VARIANTS,
+  BloubSvg,
+  BotFace,
+  botLook,
+  resizeAvatarFile,
+} from "./Faces";
 import type { MxSpace } from "./messengerModel";
 import { assistantOf } from "./messengerModel";
 
@@ -32,36 +40,17 @@ const PRESET_EMOJIS = [
 
 type AvatarMode = "bloub" | "emoji" | "image";
 
-export type AssistantSubpage = "profile" | "job" | "rules" | "memory" | "workspace";
+export type AssistantSubpage =
+  | "profile"
+  | "job"
+  | "rules"
+  | "memory"
+  | "workspace"
+  | "proactive"
+  | "connect"
+  | "routine-edit";
 
 type SetDraftField = <Key extends keyof BotAssistant>(key: Key, value: BotAssistant[Key]) => void;
-
-async function resizeAvatarFile(file: File): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
-    reader.onerror = () => reject(new Error("读取图片失败"));
-    reader.readAsDataURL(file);
-  });
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("图片格式不支持"));
-    el.src = dataUrl;
-  });
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) return dataUrl;
-  const side = Math.min(img.width, img.height);
-  const sx = (img.width - side) / 2;
-  const sy = (img.height - side) / 2;
-  ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-  const webp = canvas.toDataURL("image/webp", 0.88);
-  return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.88);
-}
 
 export function ProfileSubpage(props: {
   readonly draft: BotAssistant;

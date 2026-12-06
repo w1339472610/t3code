@@ -1,14 +1,21 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { BOT_REF_KEYWORDS, splitBotMentions } from "@t3tools/shared/botMentions";
-import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 import { useTheme } from "~/hooks/useTheme";
-import { globalRightPanelRef, hostRightPanel, type FileSurfaceWorkspace } from "~/rightPanelStore";
+import { BotMentionPill } from "./BotMentionPill";
+import {
+  globalRightPanelRef,
+  hostRightPanel,
+  useRightPanelStore,
+  type FileSurfaceWorkspace,
+} from "~/rightPanelStore";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
+  BellIcon,
   CheckIcon,
   ChevronRightIcon,
   CopyIcon,
+  FileTextIcon,
   ForwardIcon,
   LinkIcon,
   ListChecksIcon,
@@ -16,10 +23,10 @@ import {
   MessageSquareIcon,
   MoreHorizontalIcon,
   PaperclipIcon,
-  PanelRightIcon,
   PinIcon,
   ReplyIcon,
   SendIcon,
+  BotIcon,
   SquareArrowOutUpRightIcon,
   ThumbsUpIcon,
   Trash2Icon,
@@ -63,6 +70,8 @@ import {
   tookText,
   type MxActions,
   type MxChoice,
+  type MxDigest,
+  type MxDigestItem,
   type MxFile,
   type MxMessage,
   type MxPicture,
@@ -302,8 +311,7 @@ function TaskReportBubble(props: {
 }) {
   const { space, message } = props;
   const task = message.task;
-  const showTopicChip =
-    props.compact !== true && message.kind === "report" && task !== undefined;
+  const showTopicChip = props.compact !== true && message.kind === "report" && task !== undefined;
   return (
     <div className="mx-bubble" data-kind={message.kind}>
       <QuoteList space={space} quoted={props.quoted} userName={props.userName} />
@@ -496,7 +504,7 @@ function WrapAsk(props: { readonly task: MxTask; readonly actions: MxActions }) 
   if (mark === "archived") {
     return (
       <div className="mx-wrap">
-        <span>已归档：{props.task.title}</span>
+        <span>已收尾：{props.task.title}</span>
         <button
           type="button"
           onClick={() => {
@@ -511,7 +519,7 @@ function WrapAsk(props: { readonly task: MxTask; readonly actions: MxActions }) 
   }
   return (
     <div className="mx-wrap">
-      <span>看着做完了：{props.task.title}。要归档吗？</span>
+      <span>看着做完了：{props.task.title}。要收尾吗？</span>
       <button
         type="button"
         data-strong
@@ -520,12 +528,118 @@ function WrapAsk(props: { readonly task: MxTask; readonly actions: MxActions }) 
           props.actions.archiveTask(props.task.id, true);
         }}
       >
-        归档
+        收尾
       </button>
       <button type="button" onClick={() => setMark("no")}>
         不用
       </button>
     </div>
+  );
+}
+
+const DIGEST_PREVIEW_LIMIT = 5;
+
+/** Aggregated proactive reminder / daily briefing card (replaces plain-text alert bursts). */
+function DigestCard(props: {
+  readonly space: MxSpace;
+  readonly digest: MxDigest;
+  readonly actions: MxActions;
+}) {
+  const { space, digest, actions } = props;
+  const [expanded, setExpanded] = useState(false);
+  const visibleItems = expanded ? digest.items : digest.items.slice(0, DIGEST_PREVIEW_LIMIT);
+  const hiddenCount = digest.items.length - visibleItems.length;
+
+  const navigateItem = (item: MxDigestItem): (() => void) | undefined => {
+    if (item.taskId !== undefined) {
+      const taskMsg = space.messages.find((candidate) => candidate.task?.id === item.taskId);
+      const targetTask = taskMsg?.task;
+      if (targetTask !== undefined && targetTask.recordSeq !== undefined) {
+        const recordSeq = targetTask.recordSeq;
+        return () => actions.openThread(targetTask.roomId, recordSeq);
+      }
+      if (item.channelId !== undefined && item.seq !== undefined) {
+        const { channelId, seq } = item;
+        return () => actions.openThread(channelId, seq);
+      }
+    }
+    if (item.channelId !== undefined) {
+      const targetChannelId = item.channelId;
+      return () => actions.openRoom(targetChannelId);
+    }
+    return undefined;
+  };
+
+  return (
+    <section className="mx-digest" data-kind={digest.kind}>
+      <header>
+        <span className="mx-digest-kind" data-kind={digest.kind}>
+          {digest.kind === "stall" ? <BellIcon /> : <BotIcon />}
+        </span>
+        <div className="mx-digest-head-text">
+          <h4>{digest.title}</h4>
+          {digest.summary !== undefined && (
+            <span className="mx-digest-summary">{digest.summary}</span>
+          )}
+        </div>
+        <span className="mx-state-pill" data-s={digest.kind === "stall" ? "waiting" : "brand"}>
+          {digest.items.length} 项
+        </span>
+      </header>
+      <div className="mx-digest-list">
+        {visibleItems.map((item, idx) => {
+          const itemAssistant =
+            item.assistantId === undefined ? undefined : assistantOf(space, item.assistantId);
+          const onClick = navigateItem(item);
+          const tone = item.tone ?? (digest.kind === "stall" ? "warn" : "info");
+          const content = (
+            <>
+              <span className="mx-digest-lead">
+                {itemAssistant !== undefined ? (
+                  <span className="mx-digest-face">
+                    <AssistantFace assistant={itemAssistant} size={20} />
+                    <span className="mx-digest-dot" data-tone={tone} />
+                  </span>
+                ) : (
+                  <span className="mx-digest-dot-only" data-tone={tone} />
+                )}
+              </span>
+              <span className="mx-digest-main">
+                <span className="mx-digest-title" data-tip={item.title}>
+                  {item.title}
+                </span>
+                {item.detail !== undefined && (
+                  <span className="mx-digest-detail">{item.detail}</span>
+                )}
+              </span>
+              {item.meta !== undefined && <span className="mx-digest-meta">{item.meta}</span>}
+              {onClick !== undefined && <ChevronRightIcon className="mx-digest-chev" />}
+            </>
+          );
+          const key = `${item.taskId ?? item.channelId ?? ""}:${item.seq ?? ""}:${idx}`;
+          return onClick !== undefined ? (
+            <button key={key} type="button" className="mx-digest-row" onClick={onClick}>
+              {content}
+            </button>
+          ) : (
+            <div key={key} className="mx-digest-row" data-static="true">
+              {content}
+            </div>
+          );
+        })}
+      </div>
+      {digest.items.length > DIGEST_PREVIEW_LIMIT && (
+        <footer className="mx-digest-foot">
+          <button
+            type="button"
+            className="mx-digest-more"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "收起" : `展开其余 ${hiddenCount} 项`}
+          </button>
+        </footer>
+      )}
+    </section>
   );
 }
 
@@ -607,6 +721,7 @@ function HoverBar(props: {
   readonly hasThread: boolean;
   readonly onOpenThread: () => void;
   readonly actions: MxActions;
+  readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
@@ -685,7 +800,12 @@ function HoverBar(props: {
         aria-label="回复"
         data-tip="回复"
         data-tip-pos="below"
-        onClick={() => actions.replyTo(message.roomId, message.seq)}
+        onClick={() => {
+          actions.replyTo(message.roomId, message.seq);
+          if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
+            props.onMentionAssistant?.(message.by);
+          }
+        }}
       >
         <ReplyIcon />
       </button>
@@ -839,12 +959,10 @@ function HoverBar(props: {
  * What a person wrote, as they wrote it; the assistants, sessions, and topics they name are
  * picked out.
  */
-function fileRefBaseName(filePath: string): string {
-  const normalized = filePath.replace(/[/\\]+$/, "");
-  return normalized.split(/[/\\]/).at(-1) || filePath;
-}
-
-function TypedText(props: { readonly text: string }) {
+function TypedText(props: {
+  readonly text: string;
+  readonly environmentId?: EnvironmentId | undefined;
+}) {
   const { resolvedTheme } = useTheme();
   const parts = splitBotMentions(props.text);
   const labels = parts.map((part) =>
@@ -859,29 +977,32 @@ function TypedText(props: { readonly text: string }) {
       {stampKeys(labels).map(({ key, value }, index) => {
         const part = parts[index];
         if (!part || part.type === "text") return value;
-        if (part.type === "ref" && part.kind === "file") {
+        if (part.type === "ref") {
+          if (part.title.trim() === "") return value;
+          const canOpenFile =
+            part.kind === "file" &&
+            props.environmentId !== undefined &&
+            (part.title.startsWith("/") ||
+              part.title.startsWith("~/") ||
+              /^[a-zA-Z]:[\\/]/.test(part.title));
+          const envId = props.environmentId;
           return (
-            <span
+            <BotMentionPill
               key={key}
-              className="mx-mention"
-              data-kind="file"
-              data-tip={part.title}
-              data-tip-pos="above"
-            >
-              <PierreEntryIcon
-                pathValue={part.title}
-                kind="file"
-                theme={resolvedTheme}
-                className="size-3.5 shrink-0"
-              />
-              <span>{fileRefBaseName(part.title)}</span>
-            </span>
+              kind={part.kind}
+              label={part.title}
+              theme={resolvedTheme}
+              onClick={
+                canOpenFile && envId !== undefined
+                  ? () =>
+                      useRightPanelStore.getState().openFile(globalRightPanelRef(envId), part.title)
+                  : undefined
+              }
+            />
           );
         }
         return (
-          <span key={key} className="mx-mention">
-            {value}
-          </span>
+          <BotMentionPill key={key} kind="assistant" label={part.name} theme={resolvedTheme} />
         );
       })}
     </div>
@@ -932,6 +1053,7 @@ export interface MessageItemProps {
   readonly compact?: boolean | undefined;
   readonly avatarSize?: number | undefined;
   readonly onOpenThread: (seq: number) => void;
+  readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
 }
 
 /** One line of a conversation, as Mira draws it: avatar, a small name row, a bubble. */
@@ -1043,6 +1165,13 @@ export function MessageItem(props: MessageItemProps) {
         }
       />
     );
+  } else if (message.digest !== undefined) {
+    bubble = (
+      <div className="mx-digest-wrap">
+        <DigestCard space={space} digest={message.digest} actions={actions} />
+        <Reactions space={space} message={message} userName={userName} actions={actions} />
+      </div>
+    );
   } else if (message.kind === "answer") {
     bubble = (
       <div className="mx-bubble">
@@ -1079,7 +1208,7 @@ export function MessageItem(props: MessageItemProps) {
         {message.files !== undefined && <Files files={message.files} />}
         {message.text !== "" &&
           (assistant === undefined ? (
-            <TypedText text={message.text} />
+            <TypedText text={message.text} environmentId={environmentId} />
           ) : message.text !== "" ? (
             <Markdown text={message.text} context={markdownContext} />
           ) : null)}
@@ -1121,7 +1250,7 @@ export function MessageItem(props: MessageItemProps) {
       <div className="mx-gutter">
         {grouped ? (
           <span className="mx-gtime">{hhmm(message.at)}</span>
-        ) : (
+        ) : assistant === undefined ? (
           <IdentityFace
             id={message.by}
             size={props.avatarSize ?? 32}
@@ -1129,6 +1258,44 @@ export function MessageItem(props: MessageItemProps) {
             userName={userName}
             working={working}
           />
+        ) : (
+          (() => {
+            const room = space.rooms.find((candidate) => candidate.id === message.roomId);
+            const canMentionByContext =
+              room?.kind !== "dm" && props.onMentionAssistant !== undefined;
+            const label = speakerName(space, message.by, userName);
+            const tip = canMentionByContext
+              ? `左键设置 · 右键 @${label}`
+              : `点击打开 ${label} 设置`;
+            return (
+              <button
+                type="button"
+                className="mx-avatar-btn"
+                aria-label={
+                  canMentionByContext ? `打开 ${label} 设置，右键 @ ${label}` : `打开 ${label} 设置`
+                }
+                data-tip={tip}
+                data-tip-pos="below"
+                onClick={() => actions.openAssistantSettings?.(assistant.id)}
+                onContextMenu={
+                  canMentionByContext
+                    ? (event) => {
+                        event.preventDefault();
+                        props.onMentionAssistant?.(assistant.id);
+                      }
+                    : undefined
+                }
+              >
+                <IdentityFace
+                  id={message.by}
+                  size={props.avatarSize ?? 32}
+                  assistants={space.assistants}
+                  userName={userName}
+                  working={working}
+                />
+              </button>
+            );
+          })()
         )}
       </div>
       <div className="mx-body">
@@ -1150,7 +1317,7 @@ export function MessageItem(props: MessageItemProps) {
                 className="mx-open-session-pill"
                 onClick={() => actions.openSession(props.rootTask?.id ?? "")}
               >
-                <PanelRightIcon />
+                <FileTextIcon />
                 打开会话
               </button>
             )}
@@ -1169,6 +1336,7 @@ export function MessageItem(props: MessageItemProps) {
                 hasThread={showThread || message.kind === "report"}
                 onOpenThread={openThread}
                 actions={actions}
+                onMentionAssistant={props.onMentionAssistant}
               />
             )}
           </div>

@@ -2,6 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import "./messenger.css";
 import { MessengerComposer } from "./MessengerComposer";
 import {
   ME,
@@ -95,6 +96,7 @@ async function mount(
   room: MxRoom,
   send: MxActions["send"] = vi.fn(),
   onQuoteRef?: (quote: (text: string) => boolean) => void,
+  onAssistantMentionRef?: (mention: (assistantId: string) => boolean) => void,
 ) {
   const screen = await render(
     <div className="mx-root">
@@ -105,6 +107,7 @@ async function mount(
         actions={actions(send)}
         userName="你"
         {...(onQuoteRef === undefined ? {} : { onQuoteRef })}
+        {...(onAssistantMentionRef === undefined ? {} : { onAssistantMentionRef })}
       />
     </div>,
     { router: "/" },
@@ -131,13 +134,16 @@ it("offers assistants, sessions, and topics after an @ in a channel and inserts 
 
   await userEvent.keyboard("{Enter}");
 
-  await expect.element(input).toHaveValue("@主管 ");
+  await expect
+    .element(input.element().querySelector('[data-raw="@主管"]') as HTMLElement | null)
+    .toHaveTextContent("@主管");
   await expect.element(picker).not.toBeInTheDocument();
   await expect.element(input).toHaveFocus();
 });
 
 it("filters while the person types, moves with the arrows, and inserts the highlighted row", async () => {
-  const { screen, input } = await mount(channel);
+  const send = vi.fn();
+  const { screen, input } = await mount(channel, send);
 
   await userEvent.keyboard("@天气");
 
@@ -148,9 +154,55 @@ it("filters while the person types, moves with the arrows, and inserts the highl
 
   await userEvent.keyboard("{ArrowDown}{Enter}");
 
-  await expect.element(input).toHaveValue("@话题[查天气] ");
-  await userEvent.keyboard("@会话[[");
+  const chip = input.element().querySelector('[data-raw="@话题[查天气]"]');
+  expect(chip).not.toBeNull();
+  await expect.element(chip as HTMLElement).toHaveTextContent("查天气");
+  await expect.element(chip as HTMLElement).not.toHaveTextContent("@话题[");
+
+  // `userEvent.keyboard` uses a bracket pair for one literal `[`.
+  await userEvent.keyboard("@会话[[[[");
   await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+  expect(input.element().textContent).toContain("@会话[[");
+  await userEvent.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    channel.id,
+    "@话题[查天气] @会话[[",
+    undefined,
+    undefined,
+  );
+});
+
+it("renders a session mention as an inline chip and deletes it atomically on Backspace", async () => {
+  const send = vi.fn();
+  const { screen, input } = await mount(channel, send);
+
+  await userEvent.keyboard("@修复登录");
+  await expect
+    .element(screen.getByRole("option", { name: "修复登录 超时（会话）" }))
+    .toHaveAttribute("aria-selected", "true");
+
+  await userEvent.keyboard("{Enter}");
+
+  const chip = input
+    .element()
+    .querySelector('[data-kind="session"][data-raw="@会话[修复登录 超时]"]');
+  expect(chip).not.toBeNull();
+  await expect.element(chip as HTMLElement).toHaveTextContent("修复登录 超时");
+  await expect.element(chip as HTMLElement).not.toHaveTextContent("@会话[");
+
+  await userEvent.keyboard("请看一下{Enter}");
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    channel.id,
+    "@会话[修复登录 超时] 请看一下",
+    undefined,
+    undefined,
+  );
+
+  // Backspace after the trailing space removes the whole mention chip in one step.
+  await userEvent.keyboard("@修复登录{Enter}");
+  expect(input.element().querySelector('[data-raw="@会话[修复登录 超时]"]')).not.toBeNull();
+  await userEvent.keyboard("{Backspace}{Backspace}");
+  expect(input.element().querySelector('[data-raw="@会话[修复登录 超时]"]')).toBeNull();
 });
 
 it("switches tabs with the arrows while nothing is typed", async () => {
@@ -168,7 +220,9 @@ it("switches tabs with the arrows while nothing is typed", async () => {
 
   await userEvent.keyboard("{Enter}");
 
-  await expect.element(input).toHaveValue("@主管 ");
+  await expect
+    .element(input.element().querySelector('[data-raw="@主管"]') as HTMLElement | null)
+    .toHaveTextContent("@主管");
 });
 
 it("opens a kind's tab from its 全部 N link and inserts the row clicked without losing focus", async () => {
@@ -211,7 +265,9 @@ it("opens a kind's tab from its 全部 N link and inserts the row clicked withou
     .toHaveAttribute("aria-selected", "true");
   await userEvent.click(screen.getByRole("option", { name: "再看一次 3（已完成）" }));
 
-  await expect.element(input).toHaveValue("@话题[再看一次 3] ");
+  await expect
+    .element(input.element().querySelector('[data-raw="@话题[再看一次 3]"]') as HTMLElement | null)
+    .toHaveTextContent("再看一次 3");
   await expect.element(input).toHaveFocus();
   await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
 });
@@ -229,7 +285,7 @@ it("offers only sessions and topics in a private chat, and closes on Escape", as
   await userEvent.keyboard("{Escape}");
 
   await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
-  await expect.element(input).toHaveValue("@");
+  await expect.element(input).toHaveTextContent("@");
 });
 
 it("sends what was typed when nothing matches", async () => {
@@ -240,7 +296,7 @@ it("sends what was typed when nothing matches", async () => {
 
   await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
   expect(send).toHaveBeenCalledExactlyOnceWith(channel.id, "@没有这个名字", undefined, undefined);
-  await expect.element(input).toHaveValue("");
+  await expect.element(input).toHaveTextContent("");
 });
 
 it("stages a quoted selection as a chip, edits it, and sends it ahead of the words", async () => {
@@ -269,8 +325,45 @@ it("stages a quoted selection as a chip, edits it, and sends it ahead of the wor
     undefined,
     undefined,
   );
-  await expect.element(input).toHaveValue("");
+  await expect.element(input).toHaveTextContent("");
   await expect.element(screen.getByText("改成引用第二段话")).not.toBeInTheDocument();
+});
+
+it("adds an assistant mention once from a message action in a channel", async () => {
+  const send = vi.fn();
+  let mention: ((assistantId: string) => boolean) | undefined;
+  const { input } = await mount(channel, send, undefined, (registered) => {
+    mention = registered;
+  });
+
+  expect(mention!("dev")).toBe(true);
+  expect(mention!("dev")).toBe(false);
+
+  await vi.waitFor(() =>
+    expect(
+      input.element().querySelector('[data-kind="assistant"][data-raw="@开发助手"]'),
+    ).not.toBeNull(),
+  );
+  const chip = input.element().querySelector('[data-kind="assistant"][data-raw="@开发助手"]')!;
+  await expect.element(chip).toHaveTextContent("@开发助手");
+
+  await userEvent.keyboard("请接一下{Enter}");
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    channel.id,
+    "@开发助手 请接一下",
+    undefined,
+    undefined,
+  );
+});
+
+it("does not add assistant mentions in a private chat", async () => {
+  let mention: ((assistantId: string) => boolean) | undefined;
+  const { input } = await mount(dm, undefined, undefined, (registered) => {
+    mention = registered;
+  });
+
+  expect(mention!("lead")).toBe(false);
+  expect(input.element().textContent).toBe("");
 });
 
 it("shows a single attachment entry point", async () => {
@@ -278,4 +371,52 @@ it("shows a single attachment entry point", async () => {
 
   await expect.element(screen.getByRole("button", { name: "附件" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "表情" })).not.toBeInTheDocument();
+});
+
+it("overlays the conversation bottom without clipping the scroll area or covering the jump-to-bottom button", async () => {
+  await using screen = await render(
+    <div className="mx-root" style={{ height: 480, width: 720 }}>
+      <div className="mx-conv-main" data-testid="conv-main">
+        <div className="mx-scroll-wrap">
+          <div className="mx-scroll" data-testid="scroll">
+            <div className="mx-scroll-inner" style={{ height: 1200 }} />
+          </div>
+          <button type="button" className="mx-to-bottom">
+            回到最新
+          </button>
+        </div>
+        <MessengerComposer
+          space={space}
+          room={dm}
+          sessions={sessions}
+          actions={actions(vi.fn())}
+          userName="你"
+        />
+      </div>
+    </div>,
+    { router: "/" },
+  );
+
+  const convMain = screen.getByTestId("conv-main").element() as HTMLElement;
+  const scroll = screen.getByTestId("scroll").element() as HTMLElement;
+  const tray = convMain.querySelector(".mx-composer-tray") as HTMLElement;
+  const shell = tray.querySelector('[data-slot="composer-shell"]') as HTMLElement;
+  const toBottom = screen.getByRole("button", { name: "回到最新" }).element() as HTMLElement;
+
+  await vi.waitFor(() => {
+    expect(convMain.style.getPropertyValue("--mx-composer-height")).not.toBe("");
+  });
+
+  const convRect = convMain.getBoundingClientRect();
+  const scrollRect = scroll.getBoundingClientRect();
+  const trayRect = tray.getBoundingClientRect();
+  const toBottomRect = toBottom.getBoundingClientRect();
+
+  // Scroll viewport reaches all the way to the bottom of the conversation container.
+  expect(Math.abs(scrollRect.bottom - convRect.bottom)).toBeLessThanOrEqual(1);
+  // Tray itself passes pointer events through so messages beside/below the card stay interactive.
+  expect(getComputedStyle(tray).pointerEvents).toBe("none");
+  expect(getComputedStyle(shell).pointerEvents).toBe("auto");
+  // Jump-to-bottom pill sits cleanly above the floating composer tray.
+  expect(toBottomRect.bottom).toBeLessThanOrEqual(trayRect.top);
 });

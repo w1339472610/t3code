@@ -37,6 +37,7 @@ export interface MessengerUiPersisted {
   readonly snoozedTasks: Readonly<Record<string, SnoozedTaskEntry>>;
   readonly visibleTabs: Readonly<Record<BotSidebarTabKey, boolean>>;
   readonly pinnedMessageSeqs: Readonly<Record<string, ReadonlyArray<number>>>;
+  readonly focusRailOpen: boolean;
   readonly lastRoomId: string | null;
   readonly lastSessionPath: string | null;
 }
@@ -73,6 +74,7 @@ function defaultPersisted(): MessengerUiPersisted {
     snoozedTasks: {},
     visibleTabs: { ...DEFAULT_VISIBLE_TABS },
     pinnedMessageSeqs: {},
+    focusRailOpen: true,
     lastRoomId: legacyLastRoom,
     lastSessionPath: null,
   };
@@ -119,6 +121,7 @@ function readPersisted(): MessengerUiPersisted {
         parsed.pinnedMessageSeqs && typeof parsed.pinnedMessageSeqs === "object"
           ? parsed.pinnedMessageSeqs
           : {},
+      focusRailOpen: typeof parsed.focusRailOpen === "boolean" ? parsed.focusRailOpen : true,
       lastRoomId: typeof parsed.lastRoomId === "string" ? parsed.lastRoomId : fallback.lastRoomId,
       lastSessionPath:
         typeof parsed.lastSessionPath === "string" && isSessionPath(parsed.lastSessionPath)
@@ -152,7 +155,6 @@ let currentState: MessengerUiState = {
 };
 
 let toastTimer: number | null = null;
-let slideTimer: number | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -199,21 +201,8 @@ export function setLastBotReturn(target: BotReturnTarget | null): void {
   emit();
 }
 
-export function triggerModeSlide(dir: ModeSlideDirection): void {
-  if (slideTimer !== null) {
-    window.clearTimeout(slideTimer);
-    slideTimer = null;
-  }
-  const at = Date.now();
-  currentState = { ...currentState, modeTransition: { dir, at } };
-  emit();
-  slideTimer = window.setTimeout(() => {
-    if (currentState.modeTransition?.at === at) {
-      currentState = { ...currentState, modeTransition: null };
-      emit();
-    }
-    slideTimer = null;
-  }, 300);
+export function triggerModeSlide(_dir: ModeSlideDirection): void {
+  // Mode switches swap kept-alive views directly without a slide animation.
 }
 
 export function updateMockSpace(updater: (prev: MxSpace) => MxSpace): void {
@@ -360,6 +349,15 @@ export function toggleVisibleTab(tab: BotSidebarTabKey): void {
       [tab]: !prev.visibleTabs[tab],
     },
   }));
+}
+
+export function toggleFocusRailOpen(): boolean {
+  const next = !currentState.focusRailOpen;
+  updatePersisted((prev) => ({
+    ...prev,
+    focusRailOpen: next,
+  }));
+  return next;
 }
 
 export function togglePinMessage(roomId: string, seq: number): boolean {
