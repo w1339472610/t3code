@@ -9,6 +9,7 @@ import { ArrowLeftIcon, ExternalLinkIcon, PlusIcon, SaveIcon, TrashIcon } from "
 import { useState } from "react";
 
 import { AssistantFace } from "./Faces";
+import { FeishuBotPanel, feishuStatusSummary } from "./FeishuBotPanel";
 import { useFlash } from "./messengerContext";
 import { assistantOf, type MxSpace } from "./messengerModel";
 import type { BotSpaceConnection } from "./useBotSpace";
@@ -44,6 +45,7 @@ function blankAssistant(): BotAssistant {
 function AssistantEditor(props: {
   readonly botSpace: BotSpaceConnection;
   readonly assistant: BotAssistant | null;
+  readonly assistants: ReadonlyArray<BotAssistant>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly channels: ReadonlyArray<BotChannel>;
   readonly bindings: ReadonlyArray<BotBinding>;
@@ -293,6 +295,14 @@ function AssistantEditor(props: {
         )}
       </div>
       {!isNew && (
+        <FeishuBotPanel
+          botSpace={props.botSpace}
+          assistantId={base.id}
+          assistants={props.assistants}
+          feishu={props.botSpace.snapshot?.feishu}
+        />
+      )}
+      {!isNew && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
           <div className="mx-section">跨会话笔记（Done / Lessons / Background）</div>
           <textarea
@@ -398,6 +408,7 @@ export function AssistantsDrawer(props: {
           key={editing}
           botSpace={props.botSpace}
           assistant={selected}
+          assistants={assistants}
           providers={props.providers}
           channels={snapshot.channels}
           bindings={snapshot.bindings}
@@ -424,6 +435,9 @@ export function AssistantsDrawer(props: {
                     {assistant.modelSelection === null
                       ? "默认模型"
                       : `${assistant.modelSelection.instanceId} / ${assistant.modelSelection.model}`}
+                    {snapshot.feishu?.configured && snapshot.feishu.assistantId === assistant.id
+                      ? ` · 飞书（${feishuStatusSummary(snapshot.feishu)}）`
+                      : ""}
                   </span>
                 </span>
               </span>

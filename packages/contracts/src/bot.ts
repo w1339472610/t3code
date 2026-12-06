@@ -224,6 +224,45 @@ export const BotBinding = Schema.Struct({
 });
 export type BotBinding = typeof BotBinding.Type;
 
+export const BotFeishuService = Schema.Literals(["feishu", "lark"]);
+export type BotFeishuService = typeof BotFeishuService.Type;
+
+export const BotFeishuConnectionStatus = Schema.Literals([
+  "idle",
+  "connecting",
+  "connected",
+  "reconnecting",
+  "conflict",
+  "error",
+]);
+export type BotFeishuConnectionStatus = typeof BotFeishuConnectionStatus.Type;
+
+/** Present only while a QR registration waits for the scan, or after it failed. */
+export const BotFeishuRegistrationStatus = Schema.Literals(["pending", "expired", "error"]);
+export type BotFeishuRegistrationStatus = typeof BotFeishuRegistrationStatus.Type;
+
+export const BotFeishuRegistrationState = Schema.Struct({
+  status: BotFeishuRegistrationStatus,
+  service: BotFeishuService,
+  userCode: Schema.optionalKey(Schema.String),
+  verificationUrl: Schema.optionalKey(Schema.String),
+  expiresAt: Schema.optionalKey(Schema.Number),
+  error: Schema.optionalKey(Schema.String),
+});
+export type BotFeishuRegistrationState = typeof BotFeishuRegistrationState.Type;
+
+export const BotFeishuState = Schema.Struct({
+  configured: Schema.Boolean,
+  service: BotFeishuService,
+  appId: Schema.NullOr(Schema.String),
+  ownerOpenId: Schema.NullOr(Schema.String),
+  assistantId: BotAssistantId,
+  status: BotFeishuConnectionStatus,
+  error: Schema.optionalKey(Schema.String),
+  registration: Schema.optionalKey(BotFeishuRegistrationState),
+});
+export type BotFeishuState = typeof BotFeishuState.Type;
+
 export const BotSnapshot = Schema.Struct({
   seq: Schema.Number,
   assistants: Schema.Array(BotAssistant),
@@ -234,6 +273,8 @@ export const BotSnapshot = Schema.Struct({
   bindings: Schema.Array(BotBinding),
   /** Raw markdown of each assistant's cross-session notes (`assistant-memory/<id>.md`). */
   notes: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** Self-built Feishu / Lark bot connection state. */
+  feishu: Schema.optionalKey(BotFeishuState),
 });
 export type BotSnapshot = typeof BotSnapshot.Type;
 
@@ -297,6 +338,8 @@ export const BotCommand = Schema.Union([
     channelId: Schema.String,
     seq: Schema.Number,
     answer: TrimmedNonEmptyString,
+    /** Marks the pick as sent from an external channel, so its reply goes back there. */
+    clientRef: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("saveNotes"),
@@ -308,6 +351,25 @@ export const BotCommand = Schema.Union([
     id: Schema.String,
     state: BotInboxState,
   }),
+  Schema.Struct({
+    type: Schema.Literal("feishuConnect"),
+    service: BotFeishuService,
+    appId: TrimmedNonEmptyString,
+    appSecret: TrimmedNonEmptyString,
+    assistantId: Schema.optionalKey(BotAssistantId),
+  }),
+  Schema.Struct({ type: Schema.Literal("feishuDisconnect") }),
+  Schema.Struct({ type: Schema.Literal("feishuReconnect") }),
+  Schema.Struct({
+    type: Schema.Literal("feishuSetAssistant"),
+    assistantId: BotAssistantId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("feishuRegistrationBegin"),
+    service: BotFeishuService,
+    assistantId: Schema.optionalKey(BotAssistantId),
+  }),
+  Schema.Struct({ type: Schema.Literal("feishuRegistrationCancel") }),
 ]);
 export type BotCommand = typeof BotCommand.Type;
 

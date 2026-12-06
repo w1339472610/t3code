@@ -43,6 +43,7 @@ import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import {
@@ -71,6 +72,7 @@ import {
   taskTurnPrompt,
   type BotReference,
 } from "./prompt.ts";
+import { makeFeishuBridge, type FeishuBridge } from "./feishu/bridge.ts";
 import { type BotLogEntry, type BotStoredState, makeBotStore } from "./store.ts";
 
 const MAX_SNAPSHOT_MESSAGES_PER_CHANNEL = 300;
@@ -417,6 +419,11 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const platform = yield* HostProcess.Platform;
+  const secretStore = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore),
+  );
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  let feishuBridge: FeishuBridge | undefined;
 
   const store = makeBotStore({ baseDir: config.baseDir, fs, path, platform });
   const memory = makeBotMemory({ baseDir: config.baseDir, fs, path, platform });
@@ -609,7 +616,14 @@ const make = Effect.gen(function* () {
         .slice(0, 200),
       bindings: Object.values(state.bindings),
       notes: Object.fromEntries(notesCache),
+      ...(feishuBridge ? { feishu: feishuBridge.getState() } : {}),
     };
+  };
+
+  const publishSnapshot = (state: StoredState, seq: number) => {
+    const snap = toSnapshot(state, seq);
+    feishuBridge?.onBotSnapshot(snap);
+    return PubSub.publish(changes, snap);
   };
 
   const current = Effect.map(Effect.all([Ref.get(seqRef), Ref.get(stateRef)]), ([seq, state]) =>
@@ -624,7 +638,7 @@ const make = Effect.gen(function* () {
     yield* Ref.set(lastLiveAtRef, at);
     const state = yield* Ref.get(stateRef);
     const seq = yield* Ref.updateAndGet(seqRef, (count) => count + 1);
-    yield* PubSub.publish(changes, toSnapshot(state, seq));
+    yield* publishSnapshot(state, seq);
   });
 
   // Hot path for per-event live progress throttling; avoids a span on every stream chunk.
@@ -707,7 +721,7 @@ const make = Effect.gen(function* () {
         const ts = yield* now();
         yield* persistDelta(prev, next, ts);
         const seq = yield* Ref.updateAndGet(seqRef, (count) => count + 1);
-        yield* PubSub.publish(changes, toSnapshot(next, seq));
+        yield* publishSnapshot(next, seq);
         return result;
       }),
     );
@@ -2629,6 +2643,7 @@ const make = Effect.gen(function* () {
           channelId: input.channelId,
           text: resolvedLabel,
           replyTo: input.seq,
+          ...(input.clientRef !== undefined ? { clientRef: input.clientRef } : {}),
           ...(cardMsg.thread !== undefined ? { thread: cardMsg.thread } : {}),
         });
       }
@@ -2652,6 +2667,66 @@ const make = Effect.gen(function* () {
               },
             ] as const,
         );
+        return yield* current;
+      }
+      case "feishuConnect": {
+        if (!feishuBridge) return yield* fail("飞书通道尚未初始化。");
+        if (input.assistantId !== undefined) {
+          const state = yield* Ref.get(stateRef);
+          if (!state.assistants.some((a) => a.id === input.assistantId)) {
+            return yield* fail("找不到指定的助手。");
+          }
+        }
+        yield* feishuBridge
+          .connect({
+            service: input.service,
+            appId: input.appId,
+            appSecret: input.appSecret,
+            ...(input.assistantId !== undefined ? { assistantId: input.assistantId } : {}),
+          })
+          .pipe(Effect.mapError((message) => new BotError({ message })));
+        return yield* current;
+      }
+      case "feishuDisconnect": {
+        if (!feishuBridge) return yield* fail("飞书通道尚未初始化。");
+        yield* feishuBridge.disconnect();
+        return yield* current;
+      }
+      case "feishuReconnect": {
+        if (!feishuBridge) return yield* fail("飞书通道尚未初始化。");
+        yield* feishuBridge
+          .reconnect()
+          .pipe(Effect.mapError((message) => new BotError({ message })));
+        return yield* current;
+      }
+      case "feishuSetAssistant": {
+        if (!feishuBridge) return yield* fail("飞书通道尚未初始化。");
+        const state = yield* Ref.get(stateRef);
+        if (!state.assistants.some((a) => a.id === input.assistantId)) {
+          return yield* fail("找不到指定的助手。");
+        }
+        yield* feishuBridge.setAssistant(input.assistantId);
+        return yield* current;
+      }
+      case "feishuRegistrationBegin": {
+        if (!feishuBridge) return yield* fail("飞书通道尚未初始化。");
+        if (input.assistantId !== undefined) {
+          const state = yield* Ref.get(stateRef);
+          if (!state.assistants.some((a) => a.id === input.assistantId)) {
+            return yield* fail("找不到指定的助手。");
+          }
+        }
+        yield* feishuBridge
+          .startRegistration({
+            service: input.service,
+            ...(input.assistantId !== undefined ? { assistantId: input.assistantId } : {}),
+          })
+          .pipe(Effect.mapError((message) => new BotError({ message })));
+        return yield* current;
+      }
+      case "feishuRegistrationCancel": {
+        if (!feishuBridge) return yield* fail("飞书通道尚未初始化。");
+        yield* feishuBridge.cancelRegistration();
         return yield* current;
       }
     }
@@ -2896,6 +2971,23 @@ const make = Effect.gen(function* () {
     }
   });
 
+  feishuBridge = makeFeishuBridge({
+    baseDir: config.baseDir,
+    fs,
+    path,
+    platform,
+    secretStore,
+    getSnapshot: () => current,
+    runCommand: (cmd) => command(cmd),
+    onStateChanged: () => {
+      runFork(broadcastLiveNow.pipe(Effect.ignore));
+    },
+    runFork: (effect) => {
+      runFork(effect.pipe(Effect.ignore));
+    },
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(() => feishuBridge?.dispose()));
+  yield* feishuBridge.loadAndAutoConnect().pipe(Effect.forkDetach);
   yield* recoverActiveTasks.pipe(Effect.forkDetach);
 
   return {
