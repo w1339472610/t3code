@@ -73,6 +73,12 @@ const CUSTOMIZABLE_TABS: ReadonlyArray<{ readonly key: BotSidebarTabKey; readonl
     { key: "topic", label: "话题" },
   ];
 
+const ATTENTION_WORDS = {
+  waiting: { mark: "◔", word: "待拍板" },
+  failed: { mark: "✕", word: "没做完" },
+  done: { mark: "✓", word: "完成" },
+} as const;
+
 export function MessengerList(props: {
   readonly space: MxSpace;
   readonly now: number;
@@ -173,15 +179,14 @@ export function MessengerList(props: {
             message.task.archived !== true &&
             (message.task.status === "running" || message.task.status === "queued"))),
     );
-  const waitingInRoom = (roomId: string) =>
+  const liveWaitingInRoom = (roomId: string) =>
     space.messages.some(
       (message) =>
         message.roomId === roomId &&
         (message.waiting === true ||
           (message.task !== undefined &&
             message.task.archived !== true &&
-            message.task.status === "waiting") ||
-          (message.wrapAsk !== undefined && message.task?.archived !== true)),
+            message.task.status === "waiting")),
     );
   const needle = query.trim().toLowerCase();
   const matches = (haystack: string) => needle === "" || haystack.toLowerCase().includes(needle);
@@ -293,7 +298,7 @@ export function MessengerList(props: {
     const assistant = room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
 
     const isWorking = workingInRoom(room.id);
-    const isWaiting = !isWorking && waitingInRoom(room.id);
+    const isWaiting = !isWorking && (liveWaitingInRoom(room.id) || room.unreadWrapAsk === true);
 
     return (
       <div
@@ -769,7 +774,9 @@ export function MessengerList(props: {
               {attentionItems.map(({ task, recordSeq }) => {
                 const doer = assistantOf(space, task.doerId);
                 const room = space.rooms.find((r) => r.id === task.roomId);
-                const isWaiting = task.status === "waiting";
+                const attentionKind =
+                  task.status === "waiting" || task.status === "failed" ? task.status : "done";
+                const attention = ATTENTION_WORDS[attentionKind];
                 return (
                   <div
                     key={task.id}
@@ -789,9 +796,9 @@ export function MessengerList(props: {
                         <AssistantFace assistant={doer} size={16} />
                         <span className="mx-v2-att-who">{doer?.name ?? "助手"}</span>
                       </span>
-                      <span className="mx-v2-att-status" data-kind={isWaiting ? "waiting" : "done"}>
-                        <span aria-hidden="true">{isWaiting ? "◔" : "✓"}</span>
-                        <span>{isWaiting ? "待拍板" : "完成"}</span>
+                      <span className="mx-v2-att-status" data-kind={attentionKind}>
+                        <span aria-hidden="true">{attention.mark}</span>
+                        <span>{attention.word}</span>
                       </span>
                       <span className="mx-v2-att-hover-acts">
                         <button

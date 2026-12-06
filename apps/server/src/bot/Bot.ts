@@ -10,6 +10,7 @@ import {
   type BotSnapshot,
   type BotTask,
   type BotWorkStep,
+  type ChatAttachment,
   CommandId,
   MessageId,
   type ModelSelection,
@@ -46,12 +47,14 @@ import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import {
   isActiveRun,
   ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
   applyDomainEvent,
@@ -61,10 +64,18 @@ import {
   type LiveTurnProgress,
   snapshotTrail,
 } from "./liveProgress.ts";
+import {
+  attachmentClaimMap,
+  attachmentNames,
+  postAttachmentProblem,
+  turnAttachments,
+  withClaimedAttachments,
+} from "./attachments.ts";
 import { formatNotesForPrompt, makeBotMemory } from "./memory.ts";
 import {
   brief,
   firstParagraph,
+  messageWords,
   messageTurnPrompt,
   persona,
   referenceBlock,
@@ -150,6 +161,8 @@ interface TakeInput {
   readonly channelId: string;
   readonly requests: ReadonlyArray<number>;
   readonly prompt: string;
+  /** The uploads the turn carries, as the person's messages hold them. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
   /** The thread to speak in, when it is not the assistant's thread for the channel. */
   readonly target?:
     | {
@@ -413,6 +426,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const config = yield* ServerConfig.ServerConfig;
+  const documents = yield* DocumentText.DocumentText;
   const orchestrator = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService;
   const launches = yield* ThreadLaunchService;
@@ -939,26 +953,28 @@ const make = Effect.gen(function* () {
     target: { readonly threadId: string; readonly projectId: string },
     text: string,
     modelSelection: ModelSelection | undefined,
+    attachments: ReadonlyArray<ChatAttachment> = [],
   ) {
     const id = yield* uuid;
-    return yield* threads
-      .sendToThread({
-        projectId: ProjectId.make(target.projectId),
-        commandId: CommandId.make(`bot:send:${id}`),
-        threadId: ThreadId.make(target.threadId),
-        messageId: MessageId.make(`bot:message:${id}`),
-        text,
-        attachments: [],
-        mode: "auto",
-        ...(modelSelection === undefined ? {} : { modelSelection }),
-        createdBy: "user",
-        creationSource: "server",
-      })
-      .pipe(
-        Effect.mapError(
-          (error) => new BotError({ message: `消息没能送进会话：${describe(error)}` }),
-        ),
-      );
+    // The intake claims uploads into copies the thread keeps, and drops the copies if the send is refused.
+    return yield* ThreadMessageIntake.sendToThread({
+      projectId: ProjectId.make(target.projectId),
+      commandId: CommandId.make(`bot:send:${id}`),
+      threadId: ThreadId.make(target.threadId),
+      messageId: MessageId.make(`bot:message:${id}`),
+      text,
+      attachments,
+      mode: "auto",
+      ...(modelSelection === undefined ? {} : { modelSelection }),
+      createdBy: "user",
+      creationSource: "server",
+    }).pipe(
+      Effect.provideService(DocumentText.DocumentText, documents),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(ThreadManagementService, threads),
+      Effect.mapError((error) => new BotError({ message: `消息没能送进会话：${describe(error)}` })),
+    );
   });
 
   /**
@@ -1290,7 +1306,25 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* threads
       .getThreadEventSequence(ThreadId.make(binding.threadId))
       .pipe(Effect.orElseSucceed(() => 0));
-    const sent = yield* send(binding, input.prompt, modelSelection);
+    const attachments = input.attachments ?? [];
+    const sent = yield* send(binding, input.prompt, modelSelection, attachments);
+    const claims = attachmentClaimMap(sent.message.attachments, attachments);
+    if (claims.size > 0) {
+      // The channel now points at the thread's copies, which live as long as the thread does.
+      yield* mutate(
+        (state) =>
+          [
+            undefined,
+            input.requests.reduce(
+              (latest, seq) =>
+                patchMessage(latest, channelId, seq, (message) =>
+                  withClaimedAttachments(message, claims),
+                ),
+              state,
+            ),
+          ] as const,
+      );
+    }
     if (currentTurn !== undefined && sent.delivery === "steered") {
       // The assistant is still working here; these words join that turn.
       currentTurn.requests.push(...input.requests);
@@ -1414,11 +1448,18 @@ const make = Effect.gen(function* () {
       existingBinding === undefined ||
       injectedPersona.get(existingBinding.threadId) !== fingerprint;
     const references = yield* resolveReferences(messages.map((item) => item.text));
+    const quoted =
+      first.replyTo !== undefined
+        ? findMessage(state, channelId, first.replyTo)
+        : last.thread !== undefined
+          ? findMessage(state, channelId, last.thread)
+          : undefined;
     yield* take({
       assistant,
       channelId,
       requests: messages.map((item) => item.seq),
       ...(last.thread === undefined ? {} : { thread: last.thread }),
+      attachments: turnAttachments(messages, quoted),
       prompt: messageTurnPrompt({
         assistant,
         assistants: state.assistants,
@@ -1432,12 +1473,7 @@ const make = Effect.gen(function* () {
         ),
         message: last,
         batch: messages,
-        quoted:
-          first.replyTo !== undefined
-            ? findMessage(state, channelId, first.replyTo)
-            : last.thread !== undefined
-              ? findMessage(state, channelId, last.thread)
-              : undefined,
+        quoted,
         notesPath: notes.path,
         notesBlock,
         roomsDir: store.roomsDir,
@@ -1526,9 +1562,12 @@ const make = Effect.gen(function* () {
     );
     const combinedText =
       topicItems.length === 1
-        ? lastTopic.message.text
+        ? messageWords(lastTopic.message)
         : topicItems
-            .map((item, idx) => `[${idx + 1}] #${item.message.seq}：${item.message.text}`)
+            .map(
+              (item, idx) =>
+                `[${idx + 1}] #${item.message.seq}：${messageWords(item.message, " ")}`,
+            )
             .join("\n");
     yield* take({
       assistant: lastTopic.assistant,
@@ -1537,6 +1576,10 @@ const make = Effect.gen(function* () {
       target: lastTopic.target,
       thread: lastTopic.thread,
       taskId: lastTopic.taskId,
+      attachments: turnAttachments(
+        topicItems.map((item) => item.message),
+        undefined,
+      ),
       prompt: `用户在任务「${topicTask.title}」的话题里连续补充了以下消息：\n\n${combinedText}\n\n请按新要求继续处理并交付；第一段写结论会回显到主线。`,
     }).pipe(
       Effect.catch((error) =>
@@ -2033,7 +2076,9 @@ const make = Effect.gen(function* () {
               ? "（任务补充）"
               : "";
       const replyTo = message.replyTo !== undefined ? `（回复 #${message.replyTo}）` : "";
-      return `#${message.seq} 【${who}】${replyTo}${mark} ${brief(
+      const attached = attachmentNames(message);
+      const attachmentMark = attached === "" ? "" : `（附件：${attached}）`;
+      return `#${message.seq} 【${who}】${replyTo}${mark}${attachmentMark} ${brief(
         plainText(message.text).replace(/\s+/g, " "),
         600,
       )}`;
@@ -2050,7 +2095,10 @@ const make = Effect.gen(function* () {
         const channel = state.channels.find((candidate) => candidate.id === input.channelId);
         if (channel === undefined) return yield* fail("这个频道不在了。");
         const text = input.text.trim();
-        if (text === "") return yield* fail("消息是空的。");
+        const attachments = input.attachments ?? [];
+        if (text === "" && attachments.length === 0) return yield* fail("消息是空的。");
+        const attachmentProblem = postAttachmentProblem(attachments);
+        if (attachmentProblem !== null) return yield* fail(attachmentProblem);
         const alreadyPosted =
           input.clientRef !== undefined &&
           state.messages.some(
@@ -2065,11 +2113,44 @@ const make = Effect.gen(function* () {
             (assistant) => text.includes(`@${assistant.name}`) || text.includes(`@${assistant.id}`),
           )
           .map((assistant) => assistant.id);
+        const quoted =
+          input.replyTo === undefined
+            ? undefined
+            : findMessage(state, input.channelId, input.replyTo);
+        const threadRoot =
+          input.thread === undefined
+            ? undefined
+            : findMessage(state, input.channelId, input.thread);
+        // Posting inside a task's topic routes directly into that task's thread.
+        const topicTask =
+          input.thread === undefined
+            ? undefined
+            : state.tasks.find(
+                (candidate) =>
+                  candidate.channelId === input.channelId && candidate.recordSeq === input.thread,
+              );
+        const doer =
+          topicTask === undefined
+            ? undefined
+            : state.assistants.find((candidate) => candidate.id === topicTask.doerId);
+        // The first assistant named answers; a reply to an assistant's message, a topic on it, or a DM reaches it too.
+        const target =
+          state.assistants.find((assistant) => assistant.id === mentions[0]) ??
+          state.assistants.find((assistant) => assistant.id === quoted?.by) ??
+          state.assistants.find((assistant) => assistant.id === threadRoot?.by) ??
+          (channel.kind === "dm" && channel.assistantId !== undefined
+            ? state.assistants.find((assistant) => assistant.id === channel.assistantId)
+            : undefined);
+        // Without an assistant to read them the files would sit unseen until their upload is swept.
+        if (attachments.length > 0 && target === undefined && doer === undefined) {
+          return yield* fail("带了附件的消息要有助手接：@ 一位助手，或回复它的消息。");
+        }
         const message = yield* post({
           channelId: input.channelId,
           by: "user",
           text,
           mentions,
+          ...(attachments.length === 0 ? {} : { attachments }),
           ...(input.replyTo !== undefined ? { replyTo: input.replyTo } : {}),
           ...(input.thread !== undefined ? { thread: input.thread } : {}),
           ...(input.clientRef !== undefined ? { clientRef: input.clientRef } : {}),
@@ -2088,98 +2169,76 @@ const make = Effect.gen(function* () {
               },
             ] as const,
         );
-        const quoted =
-          input.replyTo === undefined
-            ? undefined
-            : findMessage(state, input.channelId, input.replyTo);
         // Posting inside a task's topic routes directly into that task's thread.
-        if (input.thread !== undefined) {
-          const topicTask = state.tasks.find(
-            (candidate) =>
-              candidate.channelId === input.channelId && candidate.recordSeq === input.thread,
-          );
-          if (topicTask !== undefined) {
-            if (topicTask.archived === true) {
-              return yield* fail("这件任务已经归档，请撤销归档或回到主线另开一件。");
-            }
-            const doer = state.assistants.find((candidate) => candidate.id === topicTask.doerId);
-            if (doer !== undefined && topicTask.threadId !== null && topicTask.projectId !== null) {
-              const underWay = turns.get(topicTask.threadId) !== undefined;
-              if (underWay) {
-                enqueuePendingBatch(topicTask.threadId, {
-                  kind: "topic",
-                  assistant: doer,
-                  channelId: input.channelId,
-                  thread: topicTask.recordSeq,
-                  taskId: topicTask.id,
-                  target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
-                  message,
-                });
-                return yield* current;
-              }
-              yield* mutate(
-                (latest) =>
-                  [
-                    undefined,
-                    {
-                      ...patchMessage(latest, topicTask.channelId, topicTask.recordSeq, (msg) =>
-                        msg.card === undefined
-                          ? msg
-                          : { ...msg, card: { ...msg.card, state: "working" } },
-                      ),
-                      tasks: latest.tasks.map((candidate) =>
-                        candidate.id === topicTask.id
-                          ? {
-                              ...withoutEndedAt(candidate),
-                              status: "running",
-                              answerSeq: message.seq,
-                            }
-                          : candidate,
-                      ),
-                    },
-                  ] as const,
-              );
-              const references = referenceBlock(yield* resolveReferences([text]));
-              yield* take({
+        if (topicTask !== undefined) {
+          if (topicTask.archived === true) {
+            return yield* fail("这件任务已经归档，请撤销归档或回到主线另开一件。");
+          }
+          if (doer !== undefined && topicTask.threadId !== null && topicTask.projectId !== null) {
+            const underWay = turns.get(topicTask.threadId) !== undefined;
+            if (underWay) {
+              enqueuePendingBatch(topicTask.threadId, {
+                kind: "topic",
                 assistant: doer,
                 channelId: input.channelId,
-                requests: [message.seq],
-                target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
                 thread: topicTask.recordSeq,
                 taskId: topicTask.id,
-                prompt: `用户在任务「${topicTask.title}」的话题里接着说：\n\n${text}\n\n${
-                  references === "" ? "" : `${references}\n\n}`
-                }请按新要求继续处理并交付；第一段写结论会回显到主线。`,
-              }).pipe(
-                Effect.catch((error) =>
-                  post({
-                    channelId: input.channelId,
-                    by: doer.id,
-                    text: "",
-                    thread: topicTask.recordSeq,
-                    replyTo: message.seq,
-                    mentions: [],
-                    card: { kind: "answer", state: "failed", notes: [], reason: error.message },
-                  }),
-                ),
-                Effect.ignore,
-              );
+                target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
+                message,
+              });
               return yield* current;
             }
+            yield* mutate(
+              (latest) =>
+                [
+                  undefined,
+                  {
+                    ...patchMessage(latest, topicTask.channelId, topicTask.recordSeq, (msg) =>
+                      msg.card === undefined
+                        ? msg
+                        : { ...msg, card: { ...msg.card, state: "working" } },
+                    ),
+                    tasks: latest.tasks.map((candidate) =>
+                      candidate.id === topicTask.id
+                        ? {
+                            ...withoutEndedAt(candidate),
+                            status: "running",
+                            answerSeq: message.seq,
+                          }
+                        : candidate,
+                    ),
+                  },
+                ] as const,
+            );
+            const references = referenceBlock(yield* resolveReferences([text]));
+            yield* take({
+              assistant: doer,
+              channelId: input.channelId,
+              requests: [message.seq],
+              target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
+              thread: topicTask.recordSeq,
+              taskId: topicTask.id,
+              attachments: message.attachments ?? [],
+              prompt: `用户在任务「${topicTask.title}」的话题里接着说：\n\n${messageWords(message)}\n\n${
+                references === "" ? "" : `${references}\n\n}`
+              }请按新要求继续处理并交付；第一段写结论会回显到主线。`,
+            }).pipe(
+              Effect.catch((error) =>
+                post({
+                  channelId: input.channelId,
+                  by: doer.id,
+                  text: "",
+                  thread: topicTask.recordSeq,
+                  replyTo: message.seq,
+                  mentions: [],
+                  card: { kind: "answer", state: "failed", notes: [], reason: error.message },
+                }),
+              ),
+              Effect.ignore,
+            );
+            return yield* current;
           }
         }
-        const threadRoot =
-          input.thread === undefined
-            ? undefined
-            : findMessage(state, input.channelId, input.thread);
-        // The first assistant named answers; a reply to an assistant's message, a topic on it, or a DM reaches it too.
-        const target =
-          state.assistants.find((assistant) => assistant.id === mentions[0]) ??
-          state.assistants.find((assistant) => assistant.id === quoted?.by) ??
-          state.assistants.find((assistant) => assistant.id === threadRoot?.by) ??
-          (channel.kind === "dm" && channel.assistantId !== undefined
-            ? state.assistants.find((assistant) => assistant.id === channel.assistantId)
-            : undefined);
         if (target !== undefined) {
           yield* answer(message, target).pipe(
             Effect.catch((error) =>

@@ -13,7 +13,7 @@ import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 
 /** Binds dictation to a plain textarea draft; the shortcut targets it only while it has focus. */
 export function useTextFieldSpeech(input: {
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId | null;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
   readonly text: string;

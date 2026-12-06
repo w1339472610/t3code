@@ -3,6 +3,7 @@ import {
   type BotAssistant,
   type BotMessage,
   type BotTask,
+  type ChatAttachment,
   EventId,
   MessageId,
   NodeId,
@@ -19,6 +20,12 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { plainText, turnOutcome } from "./Bot.ts";
+import {
+  attachmentClaimMap,
+  postAttachmentProblem,
+  turnAttachments,
+  withClaimedAttachments,
+} from "./attachments.ts";
 import {
   applyDomainEvent,
   createLiveProgress,
@@ -37,6 +44,7 @@ import {
   brief,
   channelContext,
   firstParagraph,
+  messageWords,
   messageTurnPrompt,
   persona,
   referenceBlock,
@@ -316,6 +324,111 @@ it("cuts a brief by characters, not by halves of one", () => {
   expect(brief("ab😀cd", 3)).toBe("ab😀…");
   expect(brief("ab😀cd", 5)).toBe("ab😀cd");
   expect(brief("  a  b  ", 10)).toBe("a  b");
+});
+
+const upload = (ordinal: number, type: "image" | "file" = "file"): ChatAttachment =>
+  type === "image"
+    ? {
+        type,
+        id: `pending-00000000-0000-4000-8000-${ordinal.toString(16).padStart(12, "0")}.png`,
+        name: `截图${ordinal}.png`,
+        mimeType: "image/png",
+        sizeBytes: 1234,
+      }
+    : {
+        type,
+        id: `pending-00000000-0000-4000-8000-${ordinal.toString(16).padStart(12, "0")}`,
+        name: `说明${ordinal}.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: 5678,
+      };
+const carrying = (
+  seq: number,
+  attachments: ReadonlyArray<ChatAttachment>,
+  text = "",
+): BotMessage => ({
+  seq,
+  channelId: "general",
+  by: "user",
+  text,
+  mentions: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  attachments,
+});
+
+it("names what a message attached wherever its words are repeated to an assistant", () => {
+  const shot = carrying(5, [upload(1, "image")], "这里报错了");
+  const onlyShot = carrying(6, [upload(2, "image")]);
+  const prompt = messageTurnPrompt({
+    assistant: lead,
+    assistants: [lead, dev],
+    channelName: "大厅",
+    earlier: [],
+    message: shot,
+    quoted: onlyShot,
+    includePersona: false,
+  });
+  expect(prompt).toContain("> 引用 用户 #6：[附件：截图2.png]");
+  expect(prompt).toContain("[附件：截图1.png]\n这里报错了");
+  const batch = messageTurnPrompt({
+    assistant: lead,
+    assistants: [lead, dev],
+    channelName: "大厅",
+    earlier: [],
+    message: onlyShot,
+    batch: [shot, onlyShot],
+    quoted: undefined,
+    includePersona: false,
+  });
+  expect(batch).toContain("[1] #5（用户）：[附件：截图1.png] 这里报错了");
+  expect(batch).toContain("[2] #6（用户）：[附件：截图2.png]");
+  expect(messageWords(shot, " ")).toBe("[附件：截图1.png] 这里报错了");
+  expect(messageWords(carrying(7, [], "没有附件"))).toBe("没有附件");
+  expect(channelContext([shot], () => "用户")).toBe("【用户】#5 [附件：截图1.png] 这里报错了");
+  expect(formatMarkdownMirrorLine(shot, "你").line).toBe(
+    "- 00:00 **你** [附件:截图1.png]: 这里报错了 <!-- #5 -->",
+  );
+});
+
+it("carries each upload of a turn once and swaps in the thread's copies", () => {
+  const shot = upload(1, "image");
+  const doc = upload(2);
+  const first = carrying(1, [shot]);
+  const second = carrying(2, [doc, shot]);
+  expect(turnAttachments([first, second], carrying(3, [doc]))).toEqual([shot, doc]);
+  expect(turnAttachments([first], undefined)).toEqual([shot]);
+  expect(turnAttachments([carrying(1, [])], undefined)).toEqual([]);
+
+  const shotCopy = { ...shot, id: "bot-general-lead-00000000-0000-4000-8000-000000000001.png" };
+  const docCopy = { ...doc, id: "bot-general-lead-00000000-0000-4000-8000-000000000002" };
+  const claims = attachmentClaimMap([shotCopy, docCopy], [shot, doc]);
+  expect(claims).toEqual(
+    new Map([
+      [shot.id, shotCopy],
+      [doc.id, docCopy],
+    ]),
+  );
+  // A thread that did not echo one attachment per upload leaves every id as it was.
+  expect(attachmentClaimMap([shotCopy], [shot, doc])).toEqual(new Map());
+  expect(attachmentClaimMap(undefined, [shot])).toEqual(new Map());
+  expect(withClaimedAttachments(second, claims)).toEqual({
+    ...second,
+    attachments: [docCopy, shotCopy],
+  });
+  expect(withClaimedAttachments(first, new Map())).toBe(first);
+});
+
+it("refuses attachments that are not fresh uploads or that break the send limits", () => {
+  expect(postAttachmentProblem([])).toBeNull();
+  expect(postAttachmentProblem([upload(1)])).toBeNull();
+  expect(
+    postAttachmentProblem([
+      { ...upload(1), id: "bot-general-lead-00000000-0000-4000-8000-000000000001" },
+    ]),
+  ).toBe("附件不是刚上传的，请移除后重新添加。");
+  expect(postAttachmentProblem(Array.from({ length: 101 }, (_, index) => upload(index + 1)))).toBe(
+    "附件发不了：You can attach up to 100 files per message or question response.",
+  );
 });
 
 it("maps tool calls, todo plans, and waiting approvals into live turn progress", () => {

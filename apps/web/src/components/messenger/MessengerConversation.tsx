@@ -9,9 +9,10 @@ import {
   PinIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { RoomFace, AssistantFace } from "./Faces";
+import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import { MessageItem, Star } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll } from "./messengerHooks";
@@ -88,6 +89,7 @@ export function MessengerConversation(props: {
   const ui = useMessengerUiState();
   const [openMenu, setOpenMenu] = useState<"tasks" | "pins" | null>(null);
   const [doneExpanded, setDoneExpanded] = useState(false);
+  const quoteRef = useRef<(text: string) => boolean>(() => false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes header popovers on outside click or Escape
   useEffect(() => {
@@ -111,7 +113,7 @@ export function MessengerConversation(props: {
 
   const main = roomMessages(space, room.id);
   const folds = foldChoices(main);
-  const { attach: scrollRef, isAway, scrollToBottom } = useAutoScroll();
+  const { attach: scrollRef, isAway, scrollToBottom, element: scrollElement } = useAutoScroll();
   const assistant = assistantOf(space, room.assistantId);
   const live = main.find(
     (message) => message.state === "working" && message.by !== ME && message.kind !== "dispatch",
@@ -460,11 +462,20 @@ export function MessengerConversation(props: {
       <MessengerComposer
         space={space}
         room={room}
+        environmentId={props.environmentId}
+        demo={props.demo}
         sessions={props.sessions}
         actions={actions}
         userName={props.userName}
         replyTo={props.replyTo}
         onCancelReply={() => actions.replyTo(room.id, null)}
+        onQuoteRef={(quote) => {
+          quoteRef.current = quote;
+        }}
+      />
+      <BotSelectionToolbar
+        viewport={scrollElement}
+        onQuote={(text) => quoteRef.current(text)}
       />
     </div>
   );

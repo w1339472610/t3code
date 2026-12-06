@@ -13,6 +13,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { attachmentNames } from "./attachments.ts";
+
 const decodeUnknownJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodePrettyJson = (value: unknown): string => JSON.stringify(value, null, 2);
 const encodeCompactJson = (value: unknown): string => JSON.stringify(value);
@@ -91,8 +93,10 @@ export function formatMarkdownMirrorLine(
         : message.card?.kind === "task-result"
           ? ` [交付:${message.card.title ?? ""}]`
           : "";
+  const attached = attachmentNames(message);
+  const attachmentMark = attached === "" ? "" : ` [附件:${attached}]`;
   const body = message.text.replace(/\s+/g, " ").trim();
-  const line = `- ${hhmm} **${speakerName}**${threadMark}${replyMark}${cardMark}: ${body} <!-- #${message.seq} -->`;
+  const line = `- ${hhmm} **${speakerName}**${threadMark}${replyMark}${cardMark}${attachmentMark}: ${body} <!-- #${message.seq} -->`;
   return { day, line };
 }
 

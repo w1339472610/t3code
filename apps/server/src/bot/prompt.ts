@@ -1,6 +1,8 @@
 import type { BotAssistant, BotMessage, BotTask } from "@t3tools/contracts";
 import { BOT_REF_KEYWORDS, botRefKey } from "@t3tools/shared/botMentions";
 
+import { attachmentNames } from "./attachments.ts";
+
 /** What a `@会话[…]` or `@话题[…]` in the person's words stands for. */
 export type BotReference =
   | {
@@ -149,6 +151,17 @@ function formatPromptTime(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");
 }
 
+/** A message's words for a prompt, with what it attached named before them. */
+export function messageWords(
+  message: Pick<BotMessage, "text" | "attachments">,
+  separator = "\n",
+): string {
+  const names = attachmentNames(message);
+  const text = message.text.trim();
+  if (names === "") return text;
+  return [`[附件：${names}]`, text].filter((part) => part !== "").join(separator);
+}
+
 export function messageTurnPrompt(input: {
   readonly assistant: BotAssistant;
   readonly assistants: ReadonlyArray<BotAssistant>;
@@ -180,13 +193,15 @@ export function messageTurnPrompt(input: {
   const lines: string[] = [];
   if (batch.length === 1) {
     if (quoted !== undefined) {
-      lines.push(`> 引用 ${speaker(quoted.by)} #${quoted.seq}：${brief(quoted.text, 200)}`);
+      lines.push(
+        `> 引用 ${speaker(quoted.by)} #${quoted.seq}：${brief(messageWords(quoted, " "), 200)}`,
+      );
       lines.push("");
     }
-    lines.push(message.text.trim());
+    lines.push(messageWords(message));
   } else {
     for (const [index, item] of batch.entries()) {
-      lines.push(`[${index + 1}] #${item.seq}（${speaker(item.by)}）：${item.text.trim()}`);
+      lines.push(`[${index + 1}] #${item.seq}（${speaker(item.by)}）：${messageWords(item, " ")}`);
     }
   }
   const references = referenceBlock(input.references ?? []);
@@ -296,7 +311,7 @@ export function channelContext(
           : card?.kind === "task-result" || card?.kind === "task-report"
             ? `（任务「${card.title ?? ""}」的结果）`
             : "";
-      const text = brief(message.text.replace(/\s+/g, " "), 400);
+      const text = brief(messageWords(message, " ").replace(/\s+/g, " "), 400);
       const reply =
         message.replyTo !== undefined && message.by === "user"
           ? `（回复 #${message.replyTo}）`

@@ -10,6 +10,7 @@ import {
   type MxRoom,
   type MxSpace,
   type MxTask,
+  splitAttachments,
 } from "./messengerModel";
 
 function parseTime(iso: string | undefined, fallback: number): number {
@@ -93,6 +94,10 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
         ? (card.wrapReason ?? task.title)
         : undefined;
 
+    const { pictures, files } = splitAttachments(
+      (message.attachments ?? []).map((attachment) => ({ attachment })),
+    );
+
     return {
       seq: message.seq,
       roomId: message.channelId,
@@ -144,21 +149,24 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
           }),
       ...(task === undefined ? {} : { task }),
       ...(wrapAsk === undefined ? {} : { wrapAsk }),
+      ...(pictures.length === 0 ? {} : { pictures }),
+      ...(files.length === 0 ? {} : { files }),
     };
   });
 
   const lastAtByRoom = new Map<string, number>();
   const unreadByRoom = new Map<string, number>();
+  const unreadWrapAskRooms = new Set<string>();
   const readSeqByRoom = new Map<string, number>();
   for (const channel of snapshot.channels) {
     readSeqByRoom.set(channel.id, channel.readSeq ?? 0);
   }
-  for (const message of snapshot.messages) {
-    const at = parseTime(message.createdAt, now);
-    const prev = lastAtByRoom.get(message.channelId) ?? 0;
-    if (at > prev) lastAtByRoom.set(message.channelId, at);
-    if (message.by !== "user" && message.seq > (readSeqByRoom.get(message.channelId) ?? 0)) {
-      unreadByRoom.set(message.channelId, (unreadByRoom.get(message.channelId) ?? 0) + 1);
+  for (const message of messages) {
+    const prev = lastAtByRoom.get(message.roomId) ?? 0;
+    if (message.at > prev) lastAtByRoom.set(message.roomId, message.at);
+    if (message.by !== ME && message.seq > (readSeqByRoom.get(message.roomId) ?? 0)) {
+      unreadByRoom.set(message.roomId, (unreadByRoom.get(message.roomId) ?? 0) + 1);
+      if (message.wrapAsk !== undefined) unreadWrapAskRooms.add(message.roomId);
     }
   }
 
@@ -176,6 +184,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
           : [ME, ...allAssistantIds],
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
+      ...(unreadWrapAskRooms.has(channel.id) ? { unreadWrapAsk: true } : {}),
     };
   });
 

@@ -11,7 +11,7 @@ import {
   SquarePenIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import {
   Menu,
@@ -28,6 +28,8 @@ import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll } from "./messengerHooks";
 import { useFlash } from "./messengerContext";
+import { BotSelectionToolbar } from "./BotSelectionToolbar";
+
 import {
   assistantOf,
   oneLine,
@@ -53,6 +55,8 @@ export function ThreadPanel(props: {
   readonly actions: MxActions;
   readonly expanded?: boolean;
   readonly onToggleExpand?: () => void;
+  /** The page runs on made-up content; nothing is uploaded. */
+  readonly demo?: boolean;
 }) {
   const { space, root, now, actions } = props;
   const flash = useFlash();
@@ -61,7 +65,7 @@ export function ThreadPanel(props: {
   const [draftTitle, setDraftTitle] = useState("");
   const task = root.task;
   const replies = threadReplies(space, root.seq, props.room.id);
-  const { attach: scrollRef, isAway, scrollToBottom } = useAutoScroll();
+  const { attach: scrollRef, isAway, scrollToBottom, element: scrollElement } = useAutoScroll();
   const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
   const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
   const working = replies.some((reply) => reply.state === "working");
@@ -88,6 +92,7 @@ export function ThreadPanel(props: {
     actions.archiveTask(task.id, !archived);
     flash(archived ? "已重新打开" : "已归档");
   };
+  const quoteRef = useRef<(text: string) => boolean>(() => false);
   const startRename = () => {
     if (task === undefined || actions.renameTask === undefined) return;
     setDraftTitle(title);
@@ -106,7 +111,7 @@ export function ThreadPanel(props: {
       ? oneLine(latestReply.text).slice(0, 140)
       : oneLine(root.text).slice(0, 140);
     const body = summary ? `分享话题「${title}」\n${summary}` : `分享话题「${title}」`;
-    actions.send(target.id, body);
+    void actions.send(target.id, body);
     flash(`已分享到「${target.title}」`);
   };
 
@@ -263,7 +268,11 @@ export function ThreadPanel(props: {
         </div>
       )}
       <div className="mx-scroll-wrap">
-        <div className="mx-scroll" key={`scroll-${props.room.id}-${root.seq}`} ref={scrollRef}>
+        <div
+          className="mx-scroll"
+          key={`scroll-${props.room.id}-${root.seq}`}
+          ref={scrollRef}
+        >
           <div className="mx-scroll-inner">
             {origin !== undefined ? (
               <MessageItem
@@ -333,11 +342,20 @@ export function ThreadPanel(props: {
         key={`composer-${props.room.id}-${root.seq}`}
         space={space}
         room={props.room}
+        environmentId={props.environmentId}
+        demo={props.demo ?? false}
         sessions={props.sessions}
         actions={actions}
         userName={props.userName}
         thread={root.seq}
         prefix={doer === undefined ? "" : `@${doer.name} `}
+        onQuoteRef={(quote) => {
+          quoteRef.current = quote;
+        }}
+      />
+      <BotSelectionToolbar
+        viewport={scrollElement}
+        onQuote={(text) => quoteRef.current(text)}
       />
     </aside>
   );

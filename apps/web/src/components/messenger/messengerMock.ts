@@ -488,6 +488,7 @@ export function messengerMock(now: number): MxSpace {
         members: ["me", lead, social, dev, research],
         lastAt: at(45),
         unread: 2,
+        unreadWrapAsk: true,
       },
       {
         id: "ch-site",

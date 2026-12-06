@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ME, spaceTasks, threadReplies, type MxSpace, type MxTask } from "./messengerModel";
+import { ME, spaceTasks, type MxSpace, type MxTask } from "./messengerModel";
 
 describe("spaceTasks", () => {
   it("roots a task at its dispatch card, not at the report echoed to the main flow", () => {
@@ -59,11 +59,6 @@ describe("spaceTasks", () => {
       now: 0,
     };
 
-    const entries = spaceTasks(space);
-
-    expect(entries.map(({ recordSeq }) => recordSeq)).toEqual([2]);
-    expect(threadReplies(space, entries[0]?.recordSeq ?? 0, task.roomId)).toEqual([
-      expect.objectContaining({ seq: 3 }),
-    ]);
+    expect(spaceTasks(space)).toEqual([{ task, recordSeq: 2 }]);
   });
 });

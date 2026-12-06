@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ChatAttachment } from "./chatAttachment.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 
 /**
@@ -146,6 +147,8 @@ export const BotMessage = Schema.Struct({
   /** Relayed on behalf of `by` by another assistant (e.g. a task brief handed over in its topic). */
   via: Schema.optionalKey(Schema.String),
   text: Schema.String,
+  /** Pictures and files sent with it. An upload's id is replaced by the copy the assistant's thread keeps. */
+  attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
   /** The message this one answers. */
   replyTo: Schema.optionalKey(Schema.Number),
   /** All request seqs answered together when multiple consecutive messages were batched in one turn. */
@@ -283,6 +286,8 @@ export const BotCommand = Schema.Union([
     type: Schema.Literal("postMessage"),
     channelId: Schema.String,
     text: Schema.String,
+    /** Fresh uploads, as `attachments.createUploadUrl` returned their ids. */
+    attachments: Schema.optionalKey(Schema.Array(ChatAttachment)),
     replyTo: Schema.optional(Schema.Number),
     thread: Schema.optionalKey(Schema.Number),
     /** Sent again after a dropped connection; a message with it is not posted twice. */

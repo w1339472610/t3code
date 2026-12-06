@@ -11,6 +11,7 @@ export function useAutoScroll(): {
   readonly attach: (element: HTMLDivElement | null) => void;
   readonly isAway: boolean;
   readonly scrollToBottom: () => void;
+  readonly element: HTMLDivElement | null;
 } {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [isAway, setIsAway] = useState(false);
@@ -18,6 +19,9 @@ export function useAutoScroll(): {
   // Whether the list is held at its end, and where it was last left.
   const atEnd = useRef(true);
   const leftAt = useRef(0);
+  // Content growth can briefly move scrollTop upward before it is pinned again. Only
+  // remember scroll events caused by an input, so that movement does not release the pin.
+  const manualScrollUntil = useRef(0);
 
   const attach = (node: HTMLDivElement | null) => {
     setElement(node);
@@ -31,6 +35,7 @@ export function useAutoScroll(): {
     atEnd.current = true;
     setIsAway(false);
     leftAt.current = element.scrollTop;
+    manualScrollUntil.current = performance.now() + 500;
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
   };
 
@@ -44,14 +49,43 @@ export function useAutoScroll(): {
     // Opens at the end.
     atEnd.current = true;
     toEnd(element);
+    const rememberManualScroll = (duration = 500) => {
+      manualScrollUntil.current = performance.now() + duration;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target === element) rememberManualScroll();
+    };
+    const onPointerUp = () => {
+      manualScrollUntil.current = performance.now() + 100;
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && element.scrollTop > 0) rememberManualScroll();
+    };
+    const onTouchStart = () => {
+      rememberManualScroll(1000);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.target === element &&
+        ["ArrowUp", "PageUp", "Home"].includes(event.key) &&
+        element.scrollTop > 0
+      ) {
+        rememberManualScroll();
+      }
+    };
     const onScroll = () => {
       // Only a move up counts as leaving the bottom: content growing under a pinned list
       // also scrolls it, and that must not unpin it.
       const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+      const manual = performance.now() < manualScrollUntil.current;
+      if (!manual && atEnd.current) {
+        pin.current();
+        return;
+      }
       if (distance < 80) {
         atEnd.current = true;
         setIsAway(false);
-      } else if (element.scrollTop < leftAt.current - 2) {
+      } else if (manual && element.scrollTop < leftAt.current - 2) {
         atEnd.current = false;
         if (distance >= 120) setIsAway(true);
       }
@@ -69,14 +103,24 @@ export function useAutoScroll(): {
     const inner = element.firstElementChild;
     const unobserve = inner === null ? () => {} : observeResize(inner, pin.current);
     element.addEventListener("scroll", onScroll);
+    element.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    element.addEventListener("wheel", onWheel, { passive: true });
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("keydown", onKeyDown);
     return () => {
       element.removeEventListener("scroll", onScroll);
+      element.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      element.removeEventListener("wheel", onWheel);
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("keydown", onKeyDown);
       unobserve();
       pin.current = () => {};
     };
   }, [element]);
 
-  return { attach, isAway, scrollToBottom };
+  return { attach, isAway, scrollToBottom, element };
 }
 
 /** `now`, as the page loaded, advanced once a second while something is in flight. */

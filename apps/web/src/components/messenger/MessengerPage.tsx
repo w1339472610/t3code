@@ -29,6 +29,7 @@ import {
   ME,
   roomMessages,
   spaceTasks,
+  splitAttachments,
   type MxActions,
   type MxMessage,
   type MxSession,
@@ -439,31 +440,31 @@ export function MessengerPage(props: {
         else flash("已重命名");
       });
     },
-    send(roomId, text, thread, pictures) {
+    async send(roomId, text, thread, attachments) {
       const targetReplySeq =
         reply !== null && reply.room === roomId && reply.seq !== null ? reply.seq : undefined;
       setReply({ room: roomId, seq: null });
+      const carried = attachments ?? [];
       if (!isMock) {
         const clientRef = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        void botSpace
-          .command({
-            type: "postMessage",
-            channelId: roomId,
-            text,
-            ...(targetReplySeq !== undefined ? { replyTo: targetReplySeq } : {}),
-            ...(thread !== undefined ? { thread } : {}),
-            clientRef,
-          })
-          .then((err) => {
-            if (err !== null) flash(err);
-          });
-        return;
+        const failure = await botSpace.command({
+          type: "postMessage",
+          channelId: roomId,
+          text,
+          ...(targetReplySeq !== undefined ? { replyTo: targetReplySeq } : {}),
+          ...(thread !== undefined ? { thread } : {}),
+          ...(carried.length === 0 ? {} : { attachments: carried.map((item) => item.attachment) }),
+          clientRef,
+        });
+        if (failure !== null) flash(failure);
+        return failure;
       }
       const currentRoom = space.rooms.find((item) => item.id === roomId);
       const seq = nextSeq(space);
       const mentions = space.assistants
         .filter((assistant) => text.includes(`@${assistant.name}`))
         .map((assistant) => assistant.id);
+      const { pictures, files } = splitAttachments(carried);
       const sent: MxMessage = {
         seq,
         roomId,
@@ -473,7 +474,8 @@ export function MessengerPage(props: {
         kind: "text",
         ...(thread === undefined ? {} : { thread }),
         ...(mentions.length > 0 ? { mentions } : {}),
-        ...(pictures === undefined ? {} : { pictures }),
+        ...(pictures.length === 0 ? {} : { pictures }),
+        ...(files.length === 0 ? {} : { files }),
         ...(targetReplySeq !== undefined ? { replyTo: targetReplySeq } : {}),
       };
       updateMockSpace((current) => ({
@@ -486,6 +488,7 @@ export function MessengerPage(props: {
       const asked =
         mentions[0] ?? (currentRoom?.kind === "dm" ? currentRoom.assistantId : undefined);
       if (asked !== undefined && text !== "") answerLater(roomId, seq, thread, asked);
+      return null;
     },
     openSession(taskId) {
       const entry = spaceTasks(space).find(({ task }) => task.id === taskId);
@@ -717,6 +720,7 @@ export function MessengerPage(props: {
                     actions={actions}
                     expanded={drawerExpanded}
                     onToggleExpand={() => setDrawerExpanded((value) => !value)}
+                    demo={isMock}
                   />
                 )
               )}

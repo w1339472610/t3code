@@ -135,7 +135,12 @@ describe("adaptBotSnapshot", () => {
 
     const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-05T03:02:00.000Z"));
     expect(space.rooms).toHaveLength(2);
-    expect(space.rooms[0]).toMatchObject({ id: "general", kind: "channel", unread: 3 });
+    expect(space.rooms[0]).toMatchObject({
+      id: "general",
+      kind: "channel",
+      unread: 3,
+      unreadWrapAsk: true,
+    });
     expect(space.rooms[1]).toMatchObject({
       id: "dm-lead",
       kind: "dm",
@@ -160,5 +165,19 @@ describe("adaptBotSnapshot", () => {
       wrapAsk: "查一下",
       task: { id: "t-1", recordSeq: 2 },
     });
+
+    // Reading the report clears the room's badge, not the question it asks.
+    const read = adaptBotSnapshot(
+      {
+        ...snapshot,
+        channels: snapshot.channels.map((channel) =>
+          channel.id === "general" ? { ...channel, readSeq: 4 } : channel,
+        ),
+      },
+      Date.parse("2026-12-05T03:02:00.000Z"),
+    );
+    expect(read.rooms[0]).toMatchObject({ id: "general", unread: 0 });
+    expect(read.rooms[0]).not.toHaveProperty("unreadWrapAsk");
+    expect(read.messages[3]?.wrapAsk).toBe("查一下");
   });
 });

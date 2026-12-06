@@ -1,3 +1,7 @@
+import type { ChatAttachment, ChatImageAttachment } from "@t3tools/contracts";
+import { isImageAttachment } from "~/types";
+
+
 /**
  * What the messenger shows: rooms (a private chat with an assistant, or a channel), the
  * messages in them, and the work assistants hand to each other. The page reads only this, so
@@ -37,6 +41,8 @@ export interface MxRoom {
   members: string[];
   lastAt: number;
   unread: number;
+  /** A finished task's 「看着做完了：…。要归档吗？」 the person has not read yet. */
+  unreadWrapAsk?: boolean;
 }
 
 export type MxTaskStatus = "queued" | "running" | "waiting" | "done" | "failed";
@@ -86,7 +92,22 @@ export interface MxReaction {
 export interface MxPicture {
   name: string;
   /** A stand-in colour while the page runs on made-up content. */
-  hue: number;
+  hue?: number;
+  /** The picture as the server keeps it, once it is in a message. */
+  attachment?: ChatImageAttachment;
+  /** A local preview, before the server has a copy and in the demo. */
+  previewUrl?: string;
+}
+
+/** A file sent with a message, drawn as a chip under the words. */
+export interface MxFile {
+  attachment: ChatAttachment;
+}
+
+/** What leaves the input with a message: the server's handle on a file, and how to preview it here. */
+export interface MxOutgoingAttachment {
+  attachment: ChatAttachment;
+  previewUrl?: string;
 }
 
 export interface MxChoice {
@@ -135,6 +156,7 @@ export interface MxMessage {
   task?: MxTask;
   reacts?: MxReaction[];
   pictures?: MxPicture[];
+  files?: MxFile[];
   choice?: MxChoice;
   /** The host's question under a report: 「看着做完了：…。要归档吗？」 */
   wrapAsk?: string;
@@ -169,7 +191,13 @@ export interface MxActions {
   answer(roomId: string, seq: number, label: string): void;
   archiveTask(taskId: string, archived: boolean): void;
   renameTask?: (taskId: string, title: string) => void;
-  send(roomId: string, text: string, thread?: number, pictures?: MxPicture[]): void;
+  /** Posts a message; resolves to why it was not posted, or null once it was. */
+  send(
+    roomId: string,
+    text: string,
+    thread?: number,
+    attachments?: ReadonlyArray<MxOutgoingAttachment>,
+  ): Promise<string | null>;
   openSession(taskId: string): void;
   openThreadSession?: (threadId: string, title: string, subtitle?: string) => void;
   sendToSession?: (threadId: string, title: string, text: string) => void;
@@ -182,6 +210,26 @@ export interface MxActions {
 
 export const ME = "me";
 export const HOST = "host";
+
+/** What a message shows as pictures and what as file chips. */
+export function splitAttachments(
+  attachments: ReadonlyArray<MxOutgoingAttachment>,
+): { pictures: MxPicture[]; files: MxFile[] } {
+  const pictures: MxPicture[] = [];
+  const files: MxFile[] = [];
+  for (const { attachment, previewUrl } of attachments) {
+    if (isImageAttachment(attachment)) {
+      pictures.push({
+        name: attachment.name,
+        attachment,
+        ...(previewUrl === undefined ? {} : { previewUrl }),
+      });
+    } else {
+      files.push({ attachment });
+    }
+  }
+  return { pictures, files };
+}
 
 /**
  * Keys for a list of strings, without its position: same values get a number after them, so

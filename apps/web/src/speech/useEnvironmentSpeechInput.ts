@@ -79,7 +79,7 @@ type DraftInput = {
 
 type HookInput = {
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
-  readonly environmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId | null;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
   readonly projectId?: ProjectId | null | undefined;
   readonly projectName?: string | null | undefined;

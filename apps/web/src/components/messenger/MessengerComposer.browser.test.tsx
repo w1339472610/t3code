@@ -102,8 +102,7 @@ async function mount(room: MxRoom, send: MxActions["send"] = vi.fn()) {
         userName="你"
       />
     </div>,
-    // The composer renders no links and reads no route.
-    { router: false },
+    { router: "/" },
   );
   const input = screen.getByRole("combobox");
   await userEvent.click(input);
@@ -237,4 +236,11 @@ it("sends what was typed when nothing matches", async () => {
   await expect.element(screen.getByRole("option")).not.toBeInTheDocument();
   expect(send).toHaveBeenCalledExactlyOnceWith(channel.id, "@没有这个名字", undefined, undefined);
   await expect.element(input).toHaveValue("");
+});
+
+it("shows a single attachment entry point", async () => {
+  const { screen } = await mount(channel);
+
+  await expect.element(screen.getByRole("button", { name: "附件" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "表情" })).not.toBeInTheDocument();
 });

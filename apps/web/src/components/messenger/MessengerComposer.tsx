@@ -1,20 +1,50 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
-import { ImagePlusIcon, PlusIcon, SmileIcon, XIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  type ChatAttachment,
+  type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import { PaperclipIcon, XIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
+import {
+  ComposerSpeechButton,
+  ComposerSpeechRecordingPill,
+} from "~/components/chat/ComposerSpeechButton";
 import { ComposerSurface } from "~/components/chat/ComposerSurface";
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
+import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import {
   StageBackdropButtonArt,
   useSidebarStageBackdropVariant,
 } from "~/components/SidebarStageBackdrop";
+import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import { useComposerHandleContext } from "~/composerHandleContext";
+import {
+  getUploadedAttachments,
+  releaseDraftAttachment,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+  useAttachmentUploadStore,
+} from "~/lib/attachmentUploadQueue";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
+import { Button } from "~/components/ui/button";
+import { useDictationShortcut } from "~/speech/useDictationShortcut";
+import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
+import { formatBytes } from "~/lib/formatBytes";
 import { cn } from "~/lib/utils";
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import {
+  prepareImages,
+  sortAttachmentFiles,
+  toFileAttachment,
+} from "./composerInput";
 import { MentionPicker } from "./MentionPicker";
 import { useFlash } from "./messengerContext";
 import {
@@ -24,7 +54,7 @@ import {
   spaceTasks,
   type MxActions,
   type MxMessage,
-  type MxPicture,
+  type MxOutgoingAttachment,
   type MxRoom,
   type MxSession,
   type MxSpace,
@@ -57,6 +87,25 @@ function fileRefName(filePath: string): string {
 const restHighlight = (next: Mention | null, scope: MentionScope): number =>
   next !== null && (next.query !== "" || scope !== "all") ? 0 : -1;
 
+/** What the demo sends instead of an upload: the shape alone, nothing stored. */
+function localAttachment(item: ComposerImageAttachment | ComposerFileAttachment): ChatAttachment {
+  return item.type === "image"
+    ? {
+        type: "image",
+        id: item.id,
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+      }
+    : {
+        type: "file",
+        id: item.id,
+        name: item.name,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+      };
+}
+
 export function MessengerComposer(props: {
   readonly space: MxSpace;
   readonly room: MxRoom;
@@ -64,15 +113,21 @@ export function MessengerComposer(props: {
   readonly userName: string;
   /** The T3 sessions someone can `@`, for an assistant to read. */
   readonly sessions: ReadonlyArray<MxSession>;
+  /** Where pictures and files are uploaded; null while the page runs on made-up content. */
+  readonly environmentId?: EnvironmentId | null | undefined;
+  /** Nothing is uploaded and the sent message keeps local previews. */
+  readonly demo?: boolean;
   /** The message being answered, shown as a strip over the input. */
   readonly replyTo?: MxMessage | null;
   readonly onCancelReply?: () => void;
   /** Writes into a topic. */
   readonly thread?: number;
+  /** Quotes someone's highlighted text into this input. */
+  readonly onQuoteRef?: (quote: (text: string) => boolean) => void;
   /** Put in front of every message: the assistant a topic is with. */
   readonly prefix?: string;
 }) {
-  const { space, room, actions } = props;
+  const { space, room, actions, onQuoteRef } = props;
   const flash = useFlash();
   const pickerId = useId();
   const { resolvedTheme } = useTheme();
@@ -81,10 +136,27 @@ export function MessengerComposer(props: {
   const [mention, setMention] = useState<Mention | null>(null);
   const [scope, setScope] = useState<MentionScope>("all");
   const [picked, setPicked] = useState(-1);
-  const [pictures, setPictures] = useState<MxPicture[]>([]);
+  const [images, setImages] = useState<ComposerImageAttachment[]>([]);
+  const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
+  const [sending, setSending] = useState(false);
   const [fileRefs, setFileRefs] = useState<ReadonlyArray<{ path: string; name: string }>>([]);
   const field = useRef<HTMLTextAreaElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
   const composerHandleRef = useComposerHandleContext();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
+  const environmentId = props.demo === true ? null : (props.environmentId ?? null);
+  const uploadsOn = environmentId !== null;
+  const staged: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment> = [
+    ...images,
+    ...files,
+  ];
+  const uploadsPending =
+    uploadsOn &&
+    staged.some((item) => {
+      const upload = uploadsByImageId[item.id];
+      return upload?.environmentId !== environmentId || upload?.status !== "ready";
+    });
   // A private chat goes to one assistant; naming another there would reroute the message.
   const items: ReadonlyArray<MentionItem> = [
     ...(room.kind === "channel" || props.thread !== undefined
@@ -114,6 +186,80 @@ export function MessengerComposer(props: {
   const fit = (element: HTMLTextAreaElement) => {
     element.style.height = "auto";
     element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+  };
+
+  const speech = useEnvironmentSpeechInput({
+    environmentId,
+    ownerKey: `bot:${room.id}:${props.thread ?? "main"}`,
+    label: room.title,
+    disabled: sending,
+    readDraft: () => {
+      const element = field.current;
+      const cursor = element?.selectionStart ?? text.length;
+      return {
+        text: element?.value ?? text,
+        selection: { start: cursor, end: element?.selectionEnd ?? cursor },
+      };
+    },
+    commitDraft: (nextText, selection) => {
+      setMention(null);
+      setText(nextText);
+      requestAnimationFrame(() => {
+        const element = field.current;
+        if (!element) return;
+        element.focus({ preventScroll: true });
+        element.setSelectionRange(selection.start, selection.end);
+        fit(element);
+      });
+    },
+  });
+  const dictationShortcutLabel = useDictationShortcut({
+    keybindings,
+    speech,
+    disabled: sending,
+    terminalOpen: false,
+    modelPickerOpen: false,
+    targetRef: field,
+  });
+
+  const takeFiles = async (pickedFiles: ReadonlyArray<File>) => {
+    if (pickedFiles.length === 0) return;
+    const sorted = sortAttachmentFiles(pickedFiles, {
+      taken: staged.length,
+      fileStagingLimit: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    });
+    if (sorted.problem !== null) flash(sorted.problem);
+    if (sorted.files.length > 0) {
+      const stagedFiles = sorted.files.map(toFileAttachment);
+      setFiles((current) => [...current, ...stagedFiles]);
+      if (environmentId !== null) {
+        for (const file of stagedFiles) {
+          startAttachmentUpload({ environmentId, image: file });
+        }
+      }
+    }
+    if (sorted.images.length > 0) {
+      const prepared = await prepareImages(sorted.images);
+      if (prepared.problem !== null) flash(prepared.problem);
+      if (prepared.images.length > 0) {
+        setImages((current) => [...current, ...prepared.images]);
+        if (environmentId !== null) {
+          for (const image of prepared.images) {
+            startAttachmentUpload({ environmentId, image });
+          }
+        }
+      }
+    }
+  };
+
+  const removeStaged = (item: ComposerImageAttachment | ComposerFileAttachment) => {
+    if (item.type === "image") {
+      setImages((current) => current.filter((image) => image.id !== item.id));
+      URL.revokeObjectURL(item.previewUrl);
+    } else {
+      setFiles((current) => current.filter((file) => file.id !== item.id));
+    }
+    releaseDraftAttachment(item);
   };
 
   const insertTextAtEndStable = useStableCallback(
@@ -151,6 +297,11 @@ export function MessengerComposer(props: {
       return true;
     },
   );
+
+  const takeFilesStable = useStableCallback((pickedFiles: ReadonlyArray<File>) => {
+    void takeFiles(pickedFiles);
+  });
+  const hasPendingStable = useStableCallback(() => staged.length > 0);
 
   const focusAtEndStable = useStableCallback(() => {
     const el = field.current;
@@ -200,12 +351,12 @@ export function MessengerComposer(props: {
   const [composerHandle] = useState<ChatComposerHandle>(() => ({
     focusAtEnd: focusAtEndStable,
     focusAt: focusAtStable,
-    addDroppedFiles: () => {},
+    addDroppedFiles: (dropped) => takeFilesStable(dropped),
     attachFilesToThread: () => null,
     getAttachmentTargetKey: getAttachmentTargetKeyStable,
     attachmentLimitFor: () => null,
     addDroppedFolders: () => {},
-    hasPendingAttachments: () => false,
+    hasPendingAttachments: hasPendingStable,
     insertTextAtEnd: insertTextAtEndStable,
     pasteTextAtEnd: () => false,
     citeAssistantText: () => false,
@@ -243,6 +394,11 @@ export function MessengerComposer(props: {
     };
   }, [composerHandle, composerHandleRef, props.thread]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed quote callback before a text-selection action can read it
+  useEffect(() => {
+    onQuoteRef?.((quote) => insertTextAtEndStable(quote, { ensureLeadingBoundary: true }));
+  }, [insertTextAtEndStable, onQuoteRef]);
+
   const choose = (index: number) => {
     const item = rows[index];
     if (mention === null || item === undefined) return;
@@ -261,9 +417,16 @@ export function MessengerComposer(props: {
     setPicked(0);
   };
 
-  const send = () => {
+  const send = async (options?: { readonly afterDictation?: boolean }) => {
+    if (sending || uploadsPending) return;
+    if (speech.blocksSubmission && options?.afterDictation !== true) {
+      speech.submitAfterDictation(() => {
+        void send({ afterDictation: true });
+      });
+      return;
+    }
     const trimmed = text.trim();
-    if (trimmed === "" && pictures.length === 0 && fileRefs.length === 0) return;
+    if (trimmed === "" && staged.length === 0 && fileRefs.length === 0) return;
     const refsPrefix = fileRefs.map((ref) => `@文件[${ref.path}]`).join(" ");
     const body =
       refsPrefix.length === 0
@@ -272,10 +435,45 @@ export function MessengerComposer(props: {
           ? refsPrefix
           : `${refsPrefix} ${trimmed}`;
     setMention(null);
+    let carried: ReadonlyArray<MxOutgoingAttachment>;
+    if (environmentId !== null) {
+      const uploaded = getUploadedAttachments({ environmentId, images: staged });
+      if (uploaded === null) {
+        flash("附件还没传完，等一下再发。");
+        return;
+      }
+      carried = uploaded.map((attachment, index) => ({
+        attachment,
+        ...(staged[index]?.type === "image"
+          ? { previewUrl: (staged[index] as ComposerImageAttachment).previewUrl }
+          : {}),
+      }));
+    } else {
+      carried = staged.map((item) => ({
+        attachment: localAttachment(item),
+        ...(item.type === "image" ? { previewUrl: item.previewUrl } : {}),
+      }));
+    }
+    setSending(true);
+    let failure: string | null;
+    try {
+      failure = (await actions.send(
+        room.id,
+        body,
+        props.thread,
+        carried.length > 0 ? carried : undefined,
+      )) ?? null;
+    } finally {
+      setSending(false);
+    }
+    if (failure !== null) {
+      flash(failure);
+      return;
+    }
     setText(props.prefix ?? "");
-    setPictures([]);
+    setImages([]);
+    setFiles([]);
     setFileRefs([]);
-    actions.send(room.id, body, props.thread, pictures.length > 0 ? pictures : undefined);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -317,14 +515,26 @@ export function MessengerComposer(props: {
       }
       if (CARET_KEYS.has(event.key)) setMention(null);
     }
+    if (event.key === "Escape" && speech.blocksSubmission) {
+      event.preventDefault();
+      speech.cancel();
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      send();
+      void send();
     }
   };
 
   const placeholder =
     room.kind === "channel" ? `发消息到 ${room.title}，@ 助手让它接活` : `发消息到 ${room.title}`;
+  const canSubmit =
+    !sending &&
+    !uploadsPending &&
+    (speech.blocksSubmission ||
+      text.trim() !== "" ||
+      staged.length > 0 ||
+      fileRefs.length > 0);
 
   return (
     <div className="mx-composer-tray">
@@ -387,15 +597,88 @@ export function MessengerComposer(props: {
                 ))}
               </div>
             )}
-            {pictures.length > 0 && (
-              <div className="mx-pending-pics">
-                {pictures.map((picture) => (
-                  <div
-                    key={picture.name}
-                    className="mx-pic"
-                    style={{ "--pic-h": picture.hue } as CSSProperties}
-                  />
-                ))}
+            {staged.length > 0 && (
+              <div className="mx-pending-staged" aria-label="待发送附件">
+                {images.map((image) => {
+                  const upload = uploadsByImageId[image.id];
+                  const failed = upload?.status === "failed";
+                  const progress =
+                    upload?.status === "uploading" ? Math.round(upload.progress * 100) : null;
+                  return (
+                    <div
+                      key={image.id}
+                      className="mx-staged-pic"
+                      data-kind={upload?.status}
+                      data-tip={failed ? (upload?.reasonMessage ?? "上传失败") : image.name}
+                      data-tip-pos="above"
+                    >
+                      <img src={image.previewUrl} alt={image.name} />
+                      {progress !== null && <span className="mx-pic-veil">{progress}%</span>}
+                      {failed && environmentId !== null && (
+                        <button
+                          type="button"
+                          className="mx-pic-veil"
+                          onClick={() => retryAttachmentUpload({ environmentId, image })}
+                        >
+                          重试
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="mx-pic-remove"
+                        aria-label={`移除图片 ${image.name}`}
+                        onClick={() => removeStaged(image)}
+                      >
+                        <XIcon />
+                      </button>
+                    </div>
+                  );
+                })}
+                {files.map((file) => {
+                  const upload = uploadsByImageId[file.id];
+                  const failed = upload?.status === "failed";
+                  const progress =
+                    upload?.status === "uploading" ? Math.round(upload.progress * 100) : null;
+                  return (
+                    <span
+                      key={file.id}
+                      className="mx-staged-file"
+                      data-kind={upload?.status}
+                      data-tip={file.name}
+                      data-tip-pos="above"
+                    >
+                      <PierreEntryIcon
+                        pathValue={file.name}
+                        kind="file"
+                        theme={resolvedTheme}
+                        className="size-4 shrink-0"
+                      />
+                      <span className="mx-staged-file-name">{file.name}</span>
+                      <span className="mx-staged-file-size">{formatBytes(file.sizeBytes)}</span>
+                      {failed && environmentId !== null ? (
+                        <button
+                          type="button"
+                          className="mx-staged-file-retry"
+                          onClick={() => retryAttachmentUpload({ environmentId, image: file })}
+                        >
+                          重试
+                        </button>
+                      ) : progress !== null ? (
+                        <span className="mx-staged-file-state">{progress}%</span>
+                      ) : failed ? (
+                        <span className="mx-staged-file-state">失败</span>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="mx-file-ref-remove"
+                        aria-label={`移除文件 ${file.name}`}
+                        onClick={() => removeStaged(file)}
+                      >
+                        <XIcon />
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             )}
             <textarea
@@ -415,6 +698,18 @@ export function MessengerComposer(props: {
               }}
               onKeyDown={onKeyDown}
               onClick={(event) => readMention(text, event.currentTarget.selectionStart)}
+              onPaste={(event) => {
+                const pasted = Array.from(event.clipboardData.files);
+                if (pasted.length > 0) {
+                  event.preventDefault();
+                  void takeFiles(pasted);
+                }
+              }}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                void takeFiles(Array.from(event.dataTransfer.files));
+              }}
               onFocus={() => {
                 if (composerHandleRef) {
                   composerHandleRef.current = composerHandle;
@@ -422,45 +717,71 @@ export function MessengerComposer(props: {
               }}
               onBlur={() => setMention(null)}
             />
+            {speech.preview ? (
+              <p
+                aria-label="实时转写"
+                className="mx-3 mb-3 flex max-h-32 flex-col-reverse overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-sm leading-relaxed break-words whitespace-pre-wrap"
+              >
+                <span>
+                  {speech.preview.committed}
+                  <span className="text-muted-foreground">{speech.preview.tentative}</span>
+                </span>
+              </p>
+            ) : null}
             <div className="mx-composer-bar">
-              <button
+              <Button
                 type="button"
-                className="mx-icon-btn"
-                aria-label="表情"
-                data-tip="表情"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="附件"
+                data-tip="附件"
                 data-tip-pos="below"
-                onClick={() => flash("演示：表情面板在下一阶段")}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => attachInputRef.current?.click()}
               >
-                <SmileIcon />
-              </button>
-              <button
-                type="button"
-                className="mx-icon-btn"
-                aria-label="图片"
-                data-tip="图片"
-                data-tip-pos="below"
-                onClick={() =>
-                  setPictures((list) => [
-                    ...list,
-                    { name: `粘贴图 ${list.length + 1}.png`, hue: (list.length * 67 + 200) % 360 },
-                  ])
-                }
-              >
-                <ImagePlusIcon />
-              </button>
-              <button
-                type="button"
-                className="mx-icon-btn"
-                aria-label="更多"
-                data-tip="更多"
-                data-tip-pos="below"
-                onClick={() => flash("演示：附件和卡片在下一阶段")}
-              >
-                <PlusIcon />
-              </button>
+                <PaperclipIcon className="translate-y-px" />
+              </Button>
               <span className="mx-hint">
                 <kbd>⇧↵</kbd> 换行
               </span>
+              {speech.state.phase !== "idle" ? (
+                <ComposerSpeechRecordingPill
+                  state={speech.state}
+                  progress={null}
+                  finishShortcutLabel={dictationShortcutLabel}
+                  cancelShortcutLabel="Esc"
+                  level={speech.level}
+                  recordingStartedAt={speech.recordingStartedAt}
+                  disabled={sending}
+                  onStart={() => void speech.start()}
+                  onStop={() => void speech.stop()}
+                  onCancel={speech.cancel}
+                  onSkipPostProcessing={speech.skipPostProcessing}
+                />
+              ) : null}
+              {speech.available ? (
+                <ComposerSpeechButton
+                  state={speech.state}
+                  shortcutLabel={dictationShortcutLabel}
+                  disabled={sending}
+                  onStart={() => void speech.start()}
+                />
+              ) : null}
+              <VoiceInputSetup
+                environmentId={speech.transcriptionEnvironmentId}
+                open={speech.setup.open}
+                step={speech.setup.step}
+                status={speech.status}
+                model={speech.setup.model}
+                language={speech.setup.language}
+                downloading={speech.setup.downloading}
+                error={speech.setup.error}
+                onOpenChange={speech.setup.setOpen}
+                onRetryCatalog={speech.setup.retryCatalog}
+                onDownload={() => void speech.setup.download()}
+                onCancelDownload={() => void speech.setup.cancelDownload()}
+                onStartRecording={() => void speech.setup.startRecording()}
+              />
               <button
                 type="button"
                 className={cn(
@@ -470,8 +791,8 @@ export function MessengerComposer(props: {
                     : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
                 )}
                 aria-label="发送"
-                disabled={text.trim() === "" && pictures.length === 0 && fileRefs.length === 0}
-                onClick={send}
+                disabled={!canSubmit}
+                onClick={() => void send()}
               >
                 {stageBackdropVariant ? (
                   <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
@@ -492,6 +813,18 @@ export function MessengerComposer(props: {
           </div>
         </ComposerSurface.Host>
       </ComposerSurface.Shell>
+      <input
+        ref={attachInputRef}
+        type="file"
+        multiple
+        aria-label="选择附件"
+        className="hidden"
+        tabIndex={-1}
+        onChange={(event) => {
+          void takeFiles(Array.from(event.target.files ?? []));
+          event.target.value = "";
+        }}
+      />
     </div>
   );
 }

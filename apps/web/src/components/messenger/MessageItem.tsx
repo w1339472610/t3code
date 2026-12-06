@@ -15,6 +15,7 @@ import {
   ListTodoIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
+  PaperclipIcon,
   PanelRightIcon,
   PinIcon,
   ReplyIcon,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 
+import { useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import {
   Menu,
@@ -39,6 +41,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import { formatBytes } from "~/lib/formatBytes";
 
 import { AssistantFace, IdentityFace } from "./Faces";
 import { useFlash } from "./messengerContext";
@@ -60,6 +63,7 @@ import {
   tookText,
   type MxActions,
   type MxChoice,
+  type MxFile,
   type MxMessage,
   type MxPicture,
   type MxSession,
@@ -417,15 +421,67 @@ function Reactions(props: {
   );
 }
 
-function Pictures(props: { readonly pictures: ReadonlyArray<MxPicture> }) {
+function Pictures(props: {
+  readonly pictures: ReadonlyArray<MxPicture>;
+  readonly environmentId?: EnvironmentId | undefined;
+}) {
   return (
     <div className="mx-pics">
-      {props.pictures.map((picture) => (
-        <div
-          key={picture.name}
-          className="mx-pic"
-          style={{ "--pic-h": picture.hue } as CSSProperties}
-        />
+      {props.pictures.map((picture) => {
+        const attachmentId =
+          picture.attachment?.type === "image" ? picture.attachment.id : undefined;
+        return (
+          <div
+            key={picture.attachment?.id ?? picture.name}
+            className="mx-pic"
+            style={
+              picture.hue === undefined ? undefined : ({ "--pic-h": picture.hue } as CSSProperties)
+            }
+          >
+            {picture.previewUrl !== undefined ? (
+              <img src={picture.previewUrl} alt={picture.name} />
+            ) : attachmentId !== undefined && props.environmentId !== undefined ? (
+              <ServerPicture
+                environmentId={props.environmentId}
+                attachmentId={attachmentId}
+                name={picture.name}
+              />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A picture the server keeps, resolved to a URL this viewer may read. */
+function ServerPicture(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachmentId: string;
+  readonly name: string;
+}) {
+  const asset = useAssetUrlState(props.environmentId, {
+    _tag: "attachment",
+    attachmentId: props.attachmentId,
+  });
+  if (asset._tag !== "Success") return null;
+  return <img src={asset.url} alt={props.name} loading="lazy" />;
+}
+
+function Files(props: { readonly files: ReadonlyArray<MxFile> }) {
+  return (
+    <div className="mx-msg-files">
+      {props.files.map((file) => (
+        <span
+          key={file.attachment.id}
+          className="mx-msg-file"
+          data-tip={file.attachment.name}
+          data-tip-pos="above"
+        >
+          <PaperclipIcon />
+          <span className="mx-msg-file-name">{file.attachment.name}</span>
+          <span className="mx-msg-file-size">{formatBytes(file.attachment.sizeBytes)}</span>
+        </span>
       ))}
     </div>
   );
@@ -605,7 +661,7 @@ function HoverBar(props: {
       flash("这条消息没有可转发的文字");
       return;
     }
-    actions.send(targetRoomId, `转发来自 ${sender}：\n${shareText}`);
+    void actions.send(targetRoomId, `转发来自 ${sender}：\n${shareText}`);
     flash(`已转发到「${targetTitle}」`);
   };
   const topicLabel = props.hasThread ? "在话题中回复" : "新建话题";
@@ -910,6 +966,7 @@ export function MessageItem(props: MessageItemProps) {
       ? undefined
       : {
           workspaceRoot: sessionRoot,
+          threadRef: sessionRef,
           ...(sessionProject === undefined
             ? {}
             : { projectName: sessionProject.title, projectId: sessionProject.id }),
@@ -1010,7 +1067,10 @@ export function MessageItem(props: MessageItemProps) {
   } else {
     bubble = (
       <div className="mx-bubble" data-own={own || undefined}>
-        {message.pictures !== undefined && <Pictures pictures={message.pictures} />}
+        {message.pictures !== undefined && (
+          <Pictures pictures={message.pictures} environmentId={environmentId} />
+        )}
+        {message.files !== undefined && <Files files={message.files} />}
         {message.text !== "" &&
           (assistant === undefined ? (
             <TypedText text={message.text} />
