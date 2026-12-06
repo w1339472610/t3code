@@ -1209,6 +1209,8 @@ const make = Effect.gen(function* () {
               channelId: turn.channelId,
               by: speakerId,
               text: "",
+              ...(turn.requests[0] === undefined ? {} : { replyTo: turn.requests[0] }),
+              ...(turn.requests.length > 1 ? { replyToSeqs: [...turn.requests] } : {}),
               ...(task !== undefined ? { thread: task.recordSeq } : {}),
               mentions: ["user"],
               choice: applied.runtimeCard,
@@ -2668,10 +2670,13 @@ const make = Effect.gen(function* () {
     const found = speakerOfThread(state, threadId);
     if (found === undefined) return "这个会话不在空间里，发不了选择卡。";
     if (options.length === 0) return "选择卡至少需要一个选项。";
+    const requests = turns.get(threadId)?.requests ?? [];
     yield* post({
       channelId: found.channelId,
       by: found.assistant.id,
       text: "",
+      ...(requests[0] === undefined ? {} : { replyTo: requests[0] }),
+      ...(requests.length > 1 ? { replyToSeqs: [...requests] } : {}),
       ...(found.seq !== undefined ? { thread: found.seq } : {}),
       mentions: ["user"],
       choice: { title: brief(title.trim(), 120) || "请选择", options: [...options] },
