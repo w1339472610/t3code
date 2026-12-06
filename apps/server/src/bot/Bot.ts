@@ -2456,6 +2456,55 @@ const make = Effect.gen(function* () {
         );
         return yield* current;
       }
+      case "recallMessage": {
+        const state = yield* Ref.get(stateRef);
+        const existing = findMessage(state, input.channelId, input.seq);
+        if (existing === undefined) return yield* fail("找不到这条消息。");
+        if (existing.by === "host") return yield* current;
+        const who =
+          existing.by === "user"
+            ? "你"
+            : (state.assistants.find((assistant) => assistant.id === existing.by)?.name ??
+              existing.by);
+        yield* mutate(
+          (latest) =>
+            [
+              undefined,
+              patchMessage(latest, input.channelId, input.seq, (message) => ({
+                seq: message.seq,
+                channelId: message.channelId,
+                by: "host",
+                text: `${who} 撤回了一条消息`,
+                ...(message.thread === undefined ? {} : { thread: message.thread }),
+                mentions: [],
+                createdAt: message.createdAt,
+              })),
+            ] as const,
+        );
+        return yield* current;
+      }
+      case "deleteMessage": {
+        const state = yield* Ref.get(stateRef);
+        const existing = findMessage(state, input.channelId, input.seq);
+        if (existing === undefined) return yield* fail("找不到这条消息。");
+        yield* mutate(
+          (latest) =>
+            [
+              undefined,
+              {
+                ...latest,
+                messages: latest.messages.filter(
+                  (message) =>
+                    !(
+                      message.channelId === input.channelId &&
+                      (message.seq === input.seq || message.thread === input.seq)
+                    ),
+                ),
+              },
+            ] as const,
+        );
+        return yield* current;
+      }
       case "answerCard": {
         const state = yield* Ref.get(stateRef);
         const cardMsg = findMessage(state, input.channelId, input.seq);

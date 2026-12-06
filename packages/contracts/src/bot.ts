@@ -283,6 +283,16 @@ export const BotCommand = Schema.Union([
     word: TrimmedNonEmptyString,
   }),
   Schema.Struct({
+    type: Schema.Literal("recallMessage"),
+    channelId: Schema.String,
+    seq: Schema.Number,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("deleteMessage"),
+    channelId: Schema.String,
+    seq: Schema.Number,
+  }),
+  Schema.Struct({
     type: Schema.Literal("answerCard"),
     channelId: Schema.String,
     seq: Schema.Number,
