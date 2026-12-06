@@ -730,6 +730,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./botMentions": {
+      "types": "./src/botMentions.ts",
+      "import": "./src/botMentions.ts"
     }
   },
   "scripts": {

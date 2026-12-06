@@ -24,6 +24,7 @@ import {
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { botRefKey, findBotRefs } from "@t3tools/shared/botMentions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
@@ -59,7 +60,16 @@ import {
   snapshotTrail,
 } from "./liveProgress.ts";
 import { formatNotesForPrompt, makeBotMemory } from "./memory.ts";
-import { brief, firstParagraph, messageTurnPrompt, persona, taskTurnPrompt } from "./prompt.ts";
+import {
+  brief,
+  firstParagraph,
+  messageTurnPrompt,
+  persona,
+  referenceBlock,
+  taskOfReference,
+  taskTurnPrompt,
+  type BotReference,
+} from "./prompt.ts";
 import { type BotLogEntry, type BotStoredState, makeBotStore } from "./store.ts";
 
 const MAX_SNAPSHOT_MESSAGES_PER_CHANNEL = 300;
@@ -1304,6 +1314,49 @@ const make = Effect.gen(function* () {
     yield* follow(turn, sent.run.id, afterSequence).pipe(Effect.forkDetach);
   });
 
+  /** The `@会话[…]` and `@话题[…]` of what the person wrote, resolved to what an assistant can act on. */
+  const resolveReferences = Effect.fn("Bot.resolveReferences")(function* (
+    texts: ReadonlyArray<string>,
+  ) {
+    const state = yield* Ref.get(stateRef);
+    const references: BotReference[] = [];
+    const seen = new Set<string>();
+    // The newest thread going by a title comes first in the list, so it wins a shared title.
+    let sessions: ReadonlyArray<{ readonly id: string; readonly title: string }> | undefined;
+    for (const text of texts) {
+      for (const ref of findBotRefs(text)) {
+        const key = `${ref.kind}:${botRefKey(ref.title)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (ref.kind === "file") {
+          continue;
+        }
+        if (ref.kind === "topic") {
+          const task = taskOfReference(state.tasks, ref.title);
+          references.push({
+            kind: "topic",
+            title: ref.title,
+            task,
+            doer: state.assistants.find((assistant) => assistant.id === task?.doerId)?.name,
+          });
+          continue;
+        }
+        if (sessions === undefined) {
+          sessions = yield* threads.listProjectThreads({ includeSubagents: false }).pipe(
+            Effect.map((list) => list.filter((thread) => !isBotThread(thread.id))),
+            Effect.orElseSucceed(() => []),
+          );
+        }
+        references.push({
+          kind: "session",
+          title: ref.title,
+          threadId: sessions.find((thread) => botRefKey(thread.title) === botRefKey(ref.title))?.id,
+        });
+      }
+    }
+    return references;
+  });
+
   /** Sends one or more consecutive messages to the assistant as a single batched turn. */
   const answerBatch = Effect.fn("Bot.answerBatch")(function* (
     messages: ReadonlyArray<BotMessage>,
@@ -1334,6 +1387,7 @@ const make = Effect.gen(function* () {
     const includePersona =
       existingBinding === undefined ||
       injectedPersona.get(existingBinding.threadId) !== fingerprint;
+    const references = yield* resolveReferences(messages.map((item) => item.text));
     yield* take({
       assistant,
       channelId,
@@ -1358,6 +1412,7 @@ const make = Effect.gen(function* () {
         notesBlock,
         roomsDir: store.roomsDir,
         includePersona,
+        references,
       }),
     });
     const latestState = yield* Ref.get(stateRef);
@@ -2001,6 +2056,7 @@ const make = Effect.gen(function* () {
                     },
                   ] as const,
               );
+              const references = referenceBlock(yield* resolveReferences([text]));
               yield* take({
                 assistant: doer,
                 channelId: input.channelId,
@@ -2008,7 +2064,9 @@ const make = Effect.gen(function* () {
                 target: { threadId: topicTask.threadId, projectId: topicTask.projectId },
                 thread: topicTask.recordSeq,
                 taskId: topicTask.id,
-                prompt: `用户在任务「${topicTask.title}」的话题里接着说：\n\n${text}\n\n请按新要求继续处理并交付；第一段写结论会回显到主线。`,
+                prompt: `用户在任务「${topicTask.title}」的话题里接着说：\n\n${text}\n\n${
+                  references === "" ? "" : `${references}\n\n}`
+                }请按新要求继续处理并交付；第一段写结论会回显到主线。`,
               }).pipe(
                 Effect.catch((error) =>
                   post({

@@ -1,4 +1,62 @@
-import type { BotAssistant, BotMessage } from "@t3tools/contracts";
+import type { BotAssistant, BotMessage, BotTask } from "@t3tools/contracts";
+import { BOT_REF_KEYWORDS, botRefKey } from "@t3tools/shared/botMentions";
+
+/** What a `@会话[…]` or `@话题[…]` in the person's words stands for. */
+export type BotReference =
+  | {
+      readonly kind: "topic";
+      readonly title: string;
+      /** Left out when no task goes by that title. */
+      readonly task: BotTask | undefined;
+      /** The assistant doing the task, by name. */
+      readonly doer: string | undefined;
+    }
+  | {
+      readonly kind: "session";
+      readonly title: string;
+      /** The T3 thread of the session, left out when none goes by that title. */
+      readonly threadId: string | undefined;
+    };
+
+const TASK_WORD: Record<BotTask["status"], string> = {
+  queued: "排队中",
+  running: "进行中",
+  waiting: "在等用户回答",
+  done: "已完成",
+  failed: "没做完",
+  stopped: "已停止",
+};
+
+export function taskOfReference(tasks: ReadonlyArray<BotTask>, title: string): BotTask | undefined {
+  const key = botRefKey(title);
+  let newest: BotTask | undefined;
+  let newestOpen: BotTask | undefined;
+  for (const task of tasks) {
+    if (botRefKey(task.title) !== key) continue;
+    newest = task;
+    if (task.archived !== true) newestOpen = task;
+  }
+  return newestOpen ?? newest;
+}
+
+/** The lines that tell an assistant what the `@会话[…]` and `@话题[…]` of a message are, by id. */
+export function referenceBlock(references: ReadonlyArray<BotReference>): string {
+  if (references.length === 0) return "";
+  const lines = references.map((reference) => {
+    const head = `- ${BOT_REF_KEYWORDS[reference.kind]}「${reference.title}」：`;
+    if (reference.kind === "topic") {
+      const task = reference.task;
+      if (task === undefined) return `${head}空间里没有这个话题，请跟用户确认是哪一件。`;
+      const state = task.archived === true ? "已归档" : TASK_WORD[task.status];
+      const by = reference.doer === undefined ? "" : `，${reference.doer}在做`;
+      return `${head}任务 id ${task.id}，${state}${by}。要补充或催进度，用 \`chat_tell_task\` 发给这件任务。`;
+    }
+    return reference.threadId === undefined
+      ? `${head}没有找到同名的 T3 会话，请跟用户确认是哪一个。`
+      : `${head}T3 会话，线程 id ${reference.threadId}，用 \`t3_thread_read\` 读它。`;
+  });
+  return `用户在这条消息里 @ 了这些，对应如下：\n${lines.join("\n")}`;
+}
 
 const T3_CODE_BOT_CHANNEL_INSTRUCTIONS = [
   "## T3 Code 空间助手协议（频道/私信）",
@@ -107,6 +165,8 @@ export function messageTurnPrompt(input: {
   readonly roomsDir?: string;
   /** True on the first turn of a thread or when rules/persona/notes changed. */
   readonly includePersona?: boolean;
+  /** What the `@会话[…]` and `@话题[…]` the person wrote stand for. */
+  readonly references?: ReadonlyArray<BotReference>;
 }): string {
   const { message, quoted } = input;
   const batch = input.batch !== undefined && input.batch.length > 0 ? input.batch : [message];
@@ -129,6 +189,7 @@ export function messageTurnPrompt(input: {
       lines.push(`[${index + 1}] #${item.seq}（${speaker(item.by)}）：${item.text.trim()}`);
     }
   }
+  const references = referenceBlock(input.references ?? []);
   const roomLabel =
     input.channelKind === "dm" ? `私信「${input.assistant.name}」` : `# ${input.channelName}`;
   const threadSuffix = lastMessage.thread !== undefined ? ` · 话题 #${lastMessage.thread}` : "";
@@ -136,6 +197,7 @@ export function messageTurnPrompt(input: {
     batch.length === 1
       ? `${lastMessage.channelId}#${lastMessage.seq}`
       : `${lastMessage.channelId}#${batch.map((item) => item.seq).join(",#")}（共 ${batch.length} 条连续消息）`;
+  if (references !== "") lines.push("", references);
   lines.push(
     "",
     "---",

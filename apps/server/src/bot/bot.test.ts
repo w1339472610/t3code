@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   type BotAssistant,
   type BotMessage,
+  type BotTask,
   EventId,
   MessageId,
   NodeId,
@@ -38,6 +39,8 @@ import {
   firstParagraph,
   messageTurnPrompt,
   persona,
+  referenceBlock,
+  taskOfReference,
   taskTurnPrompt,
 } from "./prompt.ts";
 import { formatMarkdownMirrorLine, replayRoomLog } from "./store.ts";
@@ -223,6 +226,65 @@ it("places user words and task brief before the divider and omits persona on fol
   expect(batched).toContain("[2] #6（用户）：只要减肥相关的");
   expect(batched).toContain("共 2 条连续消息");
   expect(batched).toContain("属于同一件事请合并一次回答");
+
+  const referenced = messageTurnPrompt({
+    assistant: lead,
+    assistants: [lead, dev],
+    channelName: "大厅",
+    earlier: [],
+    message: { ...userMessage, seq: 8, text: "看看 @话题[查天气] 和 @会话[打招呼]" },
+    quoted: undefined,
+    includePersona: true,
+    references: [
+      { kind: "topic", title: "查天气", task: task("t-1", "查天气"), doer: "开发助手" },
+      { kind: "session", title: "打招呼", threadId: "7761f38c" },
+    ],
+  });
+  expect(referenced.indexOf("看看 @话题[查天气] 和 @会话[打招呼]")).toBe(0);
+  expect(referenced).toContain("- 话题「查天气」：任务 id t-1，已完成，开发助手在做");
+  expect(referenced).toContain(
+    "- 会话「打招呼」：T3 会话，线程 id 7761f38c，用 `t3_thread_read` 读它",
+  );
+  expect(referenced.indexOf("线程 id 7761f38c")).toBeLessThan(referenced.indexOf("---"));
+});
+
+const task = (id: string, title: string, patch: Partial<BotTask> = {}): BotTask => ({
+  id,
+  title,
+  brief: "",
+  requesterId: "lead",
+  doerId: "dev",
+  channelId: "general",
+  requestSeq: 1,
+  recordSeq: 1,
+  threadId: null,
+  projectId: null,
+  status: "done",
+  createdAt: "2026-12-05T05:30:00.000Z",
+  ...patch,
+});
+
+it("names the task a topic mention stands for and says when nothing does", () => {
+  const tasks = [
+    task("t-1", "查天气"),
+    task("t-2", "查天气", { archived: true }),
+    task("t-3", "查天气 北京"),
+  ];
+  expect(taskOfReference(tasks, "查天气")?.id).toBe("t-1");
+  expect(taskOfReference(tasks, "查天气 北京")?.id).toBe("t-3");
+  expect(taskOfReference([tasks[1]!], "查天气")?.id).toBe("t-2");
+  expect(taskOfReference(tasks, "查湿度")).toBeUndefined();
+  expect(
+    referenceBlock([
+      { kind: "topic", title: "查湿度", task: undefined, doer: undefined },
+      { kind: "session", title: "不存在的会话", threadId: undefined },
+    ]).split("\n"),
+  ).toStrictEqual([
+    "用户在这条消息里 @ 了这些，对应如下：",
+    "- 话题「查湿度」：空间里没有这个话题，请跟用户确认是哪一件。",
+    "- 会话「不存在的会话」：没有找到同名的 T3 会话，请跟用户确认是哪一个。",
+  ]);
+  expect(referenceBlock([])).toBe("");
 });
 
 it("marks the task cards and replies of the channel log it hands over", () => {
