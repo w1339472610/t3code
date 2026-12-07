@@ -52,6 +52,7 @@
   --mx-dur-3: 0.24s;
   --mx-mono: var(--font-mono);
   --mx-head-h: 52px;
+  --mx-inset: 72px;
   --mx-composer-clearance: 28px;
   --mx-composer-height: 140px;
 }
@@ -94,10 +95,6 @@
 .mx-root :is(button, [tabindex]):focus-visible:not([contenteditable]):not(.mx-session-body *) {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--mx-focus-ring);
-}
-
-.mx-root ::selection {
-  background: color-mix(in oklab, var(--mx-brand) 28%, transparent);
 }
 
 .mx-root :is(.mx-scroll, .mx-list) {
@@ -295,6 +292,8 @@
 }
 
 .mx-root [data-tip],
+.mx-bot-sidebar [data-tip],
+.mx-popover-portal [data-tip],
 .mx-rail [data-tip] {
   position: relative;
 }
@@ -302,12 +301,17 @@
 [data-tip]::after {
   content: attr(data-tip);
   position: absolute;
-  padding: 4px 10px;
-  border-radius: 7px;
-  background: #18181b;
-  color: #fff;
+  top: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--mx-edge-default, var(--border));
+  background: var(--mx-popover, var(--popover));
+  color: var(--mx-fg, var(--popover-foreground));
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -315,23 +319,32 @@
     opacity var(--mx-dur-2) var(--mx-ease-out) 0.3s,
     translate var(--mx-dur-2) var(--mx-ease-out) 0.3s;
   z-index: 60;
-  pointer-events: none;
 }
 
 .mx-rail-place[data-tip]::after {
-  left: calc(100% + 6px);
   top: 50%;
+  bottom: auto;
+  left: calc(100% + 6px);
   translate: 0 -50%;
 }
 
 [data-tip][data-tip-pos="below"]::after {
   top: calc(100% + 6px);
+  bottom: auto;
+  left: 50%;
+  translate: -50% 0;
+}
+
+[data-tip][data-tip-pos="above"]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
   left: 50%;
   translate: -50% 0;
 }
 
 [data-tip]:hover::after {
   opacity: 1;
+  translate: -50% 2px;
 }
 
 .mx-rail-place[data-tip]:hover::after {
@@ -340,6 +353,10 @@
 
 [data-tip][data-tip-pos="below"]:hover::after {
   translate: -50% 2px;
+}
+
+[data-tip][data-tip-pos="above"]:hover::after {
+  translate: -50% -2px;
 }
 
 .mx-avatar-btn[data-tip][data-tip-pos="below"]::after {
@@ -354,9 +371,13 @@
   translate: 0 2px;
 }
 
+[data-tip][aria-expanded="true"]::after,
+[data-tip][aria-expanded="true"]:hover::after {
+  opacity: 0;
+}
+
 .dark [data-tip]::after {
-  background: #faf9f5;
-  color: #18181b;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
 }
 
 .mx-rail-run {
@@ -877,6 +898,8 @@
   scroll-padding-top: calc(var(--mx-head-h) + 8px);
   overflow-x: hidden;
   overflow-y: auto;
+  /* Keeps a hovered message (.mx-msg z-index) under the floating composer and back-to-latest pill. */
+  isolation: isolate;
   container: chat / inline-size;
 }
 
@@ -1098,7 +1121,7 @@
   position: relative;
   display: flex;
   gap: 10px;
-  padding: 12px 48px 1px;
+  padding: 12px var(--mx-inset) 1px;
 }
 
 .mx-msg:hover {
@@ -2663,7 +2686,7 @@
 
 .mx-composer-tray {
   flex: none;
-  padding: 0 48px calc(env(safe-area-inset-bottom) + 1.25rem);
+  padding: 0 var(--mx-inset) calc(env(safe-area-inset-bottom) + 1.25rem);
   position: relative;
 }
 
@@ -2995,112 +3018,6 @@
   padding: 10px 14px 0;
 }
 
-/* quoted selections waiting above the input, one chip per quote */
-
-.mx-quotes {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 14px;
-  margin-bottom: 6px;
-}
-
-.mx-quote-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-  padding: 4px 4px 4px 10px;
-  border: 1px solid var(--mx-edge-default);
-  border-radius: 8px;
-  background: var(--mx-popover);
-  color: var(--mx-brand-ink);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 20px;
-}
-
-.mx-quote-chip-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mx-quote-chip button {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  color: var(--mx-fg-5);
-}
-
-.mx-quote-chip button:hover {
-  background: var(--mx-hover);
-  color: var(--mx-fg);
-}
-
-.mx-quote-chip svg {
-  width: 12px;
-  height: 12px;
-}
-
-.mx-quote-chip > svg {
-  flex: none;
-  color: var(--mx-brand-ink);
-}
-
-.mx-quote-edit {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--mx-edge-default);
-  border-radius: 8px;
-  background: var(--mx-popover);
-}
-
-.mx-quote-edit textarea {
-  min-height: 40px;
-  max-height: 120px;
-  resize: none;
-  border: 0;
-  background: transparent;
-  color: var(--mx-fg);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  outline: none;
-}
-
-.mx-quote-edit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-}
-
-.mx-quote-edit-actions button {
-  padding: 2px 10px;
-  border-radius: 6px;
-  color: var(--mx-fg-2);
-  font-size: 12.5px;
-}
-
-.mx-quote-edit-actions button:hover {
-  background: var(--mx-hover);
-}
-
-.mx-quote-edit-actions .mx-quote-edit-save {
-  color: var(--mx-brand-ink);
-}
-
-.mx-quote-edit-actions .mx-quote-edit-save:hover {
-  background: color-mix(in oklab, var(--mx-brand) 12%, transparent);
-}
-
 .mx-file-ref {
   display: inline-flex;
   align-items: center;
@@ -3164,7 +3081,7 @@
 
 .mx-drawer {
   flex: none;
-  width: 440px;
+  width: var(--mx-drawer-width, 440px);
   max-width: min(46%, 720px);
   min-width: 0;
   margin: 0;
@@ -3180,8 +3097,19 @@
 }
 
 .mx-drawer[data-kind="tasks"] {
-  width: 340px;
   max-width: 38%;
+}
+
+.mx-drawer-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% - var(--mx-drawer-width, 440px));
+  z-index: 2;
+  width: 7px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
 }
 
 .mx-session-head {
@@ -3338,17 +3266,6 @@
   min-width: 0;
 }
 
-.mx-thread-head-main h2 {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--mx-fg);
-  font-size: 14.5px;
-  font-weight: 650;
-  line-height: 20px;
-}
-
 .mx-thread-rename-input {
   width: 100%;
   height: 22px;
@@ -3358,14 +3275,13 @@
   border: 1px solid var(--mx-accent);
   background: var(--mx-surface);
   color: var(--mx-fg);
-  font-size: 14.5px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 400;
   line-height: 20px;
   outline: none;
 }
 
 .mx-thread-crumb {
-  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6910,7 +6826,7 @@
 
 .mx-conv-main[data-focus-inline="true"] .mx-scroll,
 .mx-conv-main[data-focus-inline="true"] .mx-composer-tray {
-  padding-left: clamp(48px, calc((100% - 736px) / 2), calc(100% - 1076px));
+  padding-left: clamp(var(--mx-inset), calc((100% - 736px) / 2), calc(100% - 1076px));
   padding-right: 340px;
 }
 

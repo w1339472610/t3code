@@ -15106,14 +15106,13 @@
   "e1fcc4b74faaae02": "단축키 제거…",
   "efa55bbb1d3aa45e": "변경 사항 검토",
   "3e02b74615e20d82": "수동 설정",
-  "1888994c141615db": [
+  "0f5532f79ca2d3b1": [
     "Turn capture off in Otto to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "단축키를 추가했습니다",
   "cfbbe439fd61d6dd": "연결할 ChatGPT 계정",
@@ -20012,9 +20011,7 @@
   "2fbd421139ce3c29": "뒤로",
   "c4828c33d09ed09c": "앞으로",
   "999019b8ef1f2c1a": "세션으로 전환",
-  "17d396c99695bbe1": "메시지로 전환",
-  "84173d68900b5a55": "메시지",
-  "a9346ae6fb2973e6": "세션",
+  "60a911333dd2bc4a": "어시스턴트로 전환",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

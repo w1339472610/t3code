@@ -35,6 +35,8 @@ const SECTION_CAP: Record<MentionKind, number> = {
 
 const KIND_ORDER: ReadonlyArray<MentionKind> = ["assistant", "session", "topic", "file"];
 
+const isMarkdownDocument = (name: string) => /\.md$/i.test(name);
+
 export interface MentionItem {
   readonly kind: MentionKind;
   /** What tells items apart: an assistant id, a thread id, or a task id. */
@@ -122,6 +124,7 @@ export function fileMentions(space: MxSpace, room: MxRoom): MentionItem[] {
   const seen = new Set<string>();
 
   const push = (file: ChannelFileItem, sourceRoomTitle?: string) => {
+    if (!isMarkdownDocument(file.name)) return;
     const rawRef = file.kind === "local" ? file.path : file.name;
     const dedupeKey =
       file.kind === "local" ? `path:${botRefKey(file.path)}` : `att:${file.attachment.id}`;

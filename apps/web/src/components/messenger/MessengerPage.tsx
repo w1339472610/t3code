@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ThreadId } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { cn } from "~/lib/utils";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -49,6 +49,15 @@ import {
 import { useBotSpace } from "./useBotSpace";
 import { useMentionSessions } from "./useMentionSessions";
 import { useOpenThread } from "./useOpenThread";
+
+const DRAWER_WIDTH_KEY = "mx-drawer-width";
+const DRAWER_WIDTH_MIN = 300;
+const DRAWER_WIDTH_MAX = 720;
+const DRAWER_WIDTH_DEFAULT = 440;
+
+function clampDrawerWidth(value: number): number {
+  return Math.min(DRAWER_WIDTH_MAX, Math.max(DRAWER_WIDTH_MIN, Math.round(value)));
+}
 
 /** What the address carries. */
 export interface MessengerSearch {
@@ -151,10 +160,15 @@ export function MessengerPage(props: {
     | null
   >(null);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const [drawerWidth, setDrawerWidth] = useState(() => {
+    const stored = Number(localStorage.getItem(DRAWER_WIDTH_KEY));
+    return Number.isFinite(stored) && stored > 0 ? clampDrawerWidth(stored) : DRAWER_WIDTH_DEFAULT;
+  });
   const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; at: number } | null>(null);
   const timers = useRef<number[]>([]);
   const focusMessageRef = useRef<(seq: number) => void>(() => {});
+  const drawerDrag = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const liveTicking = isMock
     ? ui.mockSpace.messages.some((message) => message.state === "working")
@@ -181,6 +195,11 @@ export function MessengerPage(props: {
       for (const timer of pending) window.clearTimeout(timer);
     };
   }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the resized drawer width to localStorage
+  useEffect(() => {
+    localStorage.setItem(DRAWER_WIDTH_KEY, String(drawerWidth));
+  }, [drawerWidth]);
 
   const flash = (text: string) => {
     setToast({ text, at: Date.now() });
@@ -708,6 +727,26 @@ export function MessengerPage(props: {
     },
   };
 
+  const onDrawerResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drawerDrag.current = { startX: event.clientX, startWidth: drawerWidth };
+    document.body.style.userSelect = "none";
+  };
+
+  const onDrawerResizeMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = drawerDrag.current;
+    if (drag === null) return;
+    setDrawerWidth(clampDrawerWidth(drag.startWidth - (event.clientX - drag.startX)));
+  };
+
+  const onDrawerResizeEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (drawerDrag.current === null) return;
+    drawerDrag.current = null;
+    document.body.style.userSelect = "";
+    event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
   if (room === undefined) return null;
 
   const sessionEntry =
@@ -740,6 +779,7 @@ export function MessengerPage(props: {
               data-drawer-expanded={
                 !showingSession && hasDrawer && drawerExpanded ? "true" : undefined
               }
+              style={{ "--mx-drawer-width": `${drawerWidth}px` } as CSSProperties}
             >
               <MessengerConversation
                 space={space}
@@ -878,6 +918,18 @@ export function MessengerPage(props: {
                     onClose={actions.closePanel}
                   />
                 ))}
+              {!showingSession && hasDrawer && !drawerExpanded ? (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="调整抽屉宽度"
+                  className="mx-drawer-resize"
+                  onPointerDown={onDrawerResizeStart}
+                  onPointerMove={onDrawerResizeMove}
+                  onPointerUp={onDrawerResizeEnd}
+                  onPointerCancel={onDrawerResizeEnd}
+                />
+              ) : null}
             </div>
           </div>
           {toast !== null && (

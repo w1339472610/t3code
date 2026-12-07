@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { plainText, turnOutcome } from "./Bot.ts";
+import { plainText, resolveMainReportReplyTo, turnOutcome } from "./Bot.ts";
 import {
   attachmentClaimMap,
   postAttachmentProblem,
@@ -583,6 +583,142 @@ it("extracts the first paragraph for Mira-style main-flow echo", () => {
     "已完成页面制作，产出在 index.html。",
   );
   expect(firstParagraph("只有一段结论")).toBe("只有一段结论");
+  expect(firstParagraph("## 结论\n\n这份点餐方案整体可行，但缺少异常处理。\n\n详细建议：")).toBe(
+    "这份点餐方案整体可行，但缺少异常处理。",
+  );
+  expect(firstParagraph("### 结论\n这份方案可以直接落地。")).toBe("结论\n这份方案可以直接落地。");
+});
+
+it("omits superseded task-reports from channelContext", () => {
+  const log = channelContext(
+    [
+      {
+        seq: 1,
+        channelId: "general",
+        by: "user",
+        text: "看看这个方案",
+        mentions: ["lead"],
+        createdAt: "2026-12-05T12:00:00.000Z",
+      },
+      {
+        seq: 2,
+        channelId: "general",
+        by: "lead",
+        text: "第一轮结论",
+        replyTo: 1,
+        mentions: [],
+        card: {
+          kind: "task-report",
+          state: "done",
+          notes: [],
+          taskId: "t-1",
+          title: "评审方案",
+        },
+        createdAt: "2026-12-05T12:01:00.000Z",
+      },
+      {
+        seq: 3,
+        channelId: "general",
+        by: "lead",
+        text: "第二轮更新结论",
+        replyTo: 1,
+        mentions: [],
+        card: {
+          kind: "task-report",
+          state: "done",
+          notes: [],
+          supersedes: 2,
+          taskId: "t-1",
+          title: "评审方案",
+        },
+        createdAt: "2026-12-05T12:02:00.000Z",
+      },
+    ],
+    (id) => (id === "user" ? "用户" : "主管"),
+  );
+  expect(log).not.toContain("第一轮结论");
+  expect(log).toContain("第二轮更新结论");
+});
+
+it("quotes the user's main-flow follow-up rather than the internal task-note relay", () => {
+  const messages: ReadonlyArray<BotMessage> = [
+    {
+      seq: 1,
+      channelId: "dm-lead",
+      by: "user",
+      text: "帮我派活给助手写一个hello网页",
+      mentions: ["lead"],
+      createdAt: "2026-12-07T05:29:00.000Z",
+    },
+    {
+      seq: 2,
+      channelId: "dm-lead",
+      by: "lead",
+      text: "我已把 Hello 网页交给开发助手制作",
+      replyTo: 1,
+      mentions: [],
+      card: { kind: "task", state: "working", notes: [], taskId: "t-1", title: "制作 Hello 网页" },
+      createdAt: "2026-12-07T05:29:05.000Z",
+    },
+    {
+      seq: 3,
+      channelId: "dm-lead",
+      by: "user",
+      text: "hello网页中加上你好",
+      mentions: ["lead"],
+      createdAt: "2026-12-07T05:29:20.000Z",
+    },
+    {
+      seq: 4,
+      channelId: "dm-lead",
+      by: "lead",
+      text: "补充用户要求：请在 Hello 网页中加入“你好”",
+      thread: 2,
+      replyTo: 3,
+      mentions: ["dev"],
+      card: {
+        kind: "task-note",
+        state: "done",
+        notes: [],
+        taskId: "t-1",
+        title: "制作 Hello 网页",
+      },
+      createdAt: "2026-12-07T05:29:25.000Z",
+    },
+    {
+      seq: 5,
+      channelId: "dm-lead",
+      by: "user",
+      text: "话题里的补充",
+      thread: 2,
+      replyTo: 2,
+      mentions: ["dev"],
+      createdAt: "2026-12-07T05:30:00.000Z",
+    },
+  ];
+
+  expect(
+    resolveMainReportReplyTo(messages, {
+      channelId: "dm-lead",
+      requestSeq: 1,
+      answerSeq: 4,
+    }),
+  ).toBe(3);
+
+  expect(
+    resolveMainReportReplyTo(messages, {
+      channelId: "dm-lead",
+      requestSeq: 1,
+      answerSeq: 5,
+    }),
+  ).toBe(1);
+
+  expect(
+    resolveMainReportReplyTo(messages, {
+      channelId: "dm-lead",
+      requestSeq: 1,
+    }),
+  ).toBe(1);
 });
 
 it("replays room JSONL logs with edits and removals and formats markdown mirror lines", () => {

@@ -216,15 +216,11 @@ export function MessengerConversation(props: {
       )
       .map((m) => m.task!.id),
   );
-  const archiveAskTasks = isDispatcherDm
-    ? []
-    : roomTasks.filter(({ task }) => wrapAskTaskIds.has(task.id));
-  const completedRoomTasks = isDispatcherDm
-    ? []
-    : roomTasks.filter(
-        ({ task }) =>
-          (task.status === "done" || task.status === "failed") && !wrapAskTaskIds.has(task.id),
-      );
+  const archiveAskTasks = roomTasks.filter(({ task }) => wrapAskTaskIds.has(task.id));
+  const completedRoomTasks = roomTasks.filter(
+    ({ task }) =>
+      (task.status === "done" || task.status === "failed") && !wrapAskTaskIds.has(task.id),
+  );
   const unansweredChoices = main.filter(
     (msg) =>
       msg.by !== ME &&

@@ -16015,14 +16015,13 @@
   "e1fcc4b74faaae02": "Remover atalho…",
   "efa55bbb1d3aa45e": "Revisar alterações",
   "3e02b74615e20d82": "Configuração manual",
-  "1888994c141615db": [
+  "0f5532f79ca2d3b1": [
     "Turn capture off in Otto to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "Já adicionei o atalho",
   "cfbbe439fd61d6dd": "Conta do ChatGPT a conectar",
@@ -21052,9 +21051,7 @@
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
   "999019b8ef1f2c1a": "Alternar para sessões",
-  "17d396c99695bbe1": "Alternar para mensagens",
-  "84173d68900b5a55": "Mensagens",
-  "a9346ae6fb2973e6": "Sessões",
+  "60a911333dd2bc4a": "Alternar para assistentes",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

@@ -434,7 +434,8 @@ export function MessengerList(props: {
             <button
               type="button"
               className="mx-v2-icon-btn"
-              data-tip="新建"
+              data-tip={newMenu === null ? "新建" : undefined}
+              data-tip-pos="below"
               aria-label="新建"
               aria-haspopup="menu"
               aria-expanded={newMenu !== null || undefined}
@@ -646,8 +647,11 @@ export function MessengerList(props: {
             <button
               type="button"
               className="mx-v2-icon-btn"
-              data-tip="自定义显示的 Tab 页"
+              data-tip={tabFilterOpen ? undefined : "自定义显示的 Tab 页"}
+              data-tip-pos="below"
               aria-label="自定义显示的 Tab 页"
+              aria-haspopup="menu"
+              aria-expanded={tabFilterOpen || undefined}
               onClick={() => setTabFilterOpen((open) => !open)}
             >
               <SlidersHorizontalIcon className="size-3.5" />
@@ -925,6 +929,7 @@ export function MessengerList(props: {
                                 type="button"
                                 className="mx-v2-settled-restore"
                                 data-tip="取消暂缓"
+                                data-tip-pos="above"
                                 aria-label="取消暂缓"
                                 onClick={(event) => {
                                   event.stopPropagation();
@@ -985,6 +990,7 @@ export function MessengerList(props: {
                                 type="button"
                                 className="mx-v2-settled-restore"
                                 data-tip="恢复"
+                                data-tip-pos="above"
                                 aria-label="恢复"
                                 onClick={(event) => {
                                   event.stopPropagation();

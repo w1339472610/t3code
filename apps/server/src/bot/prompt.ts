@@ -316,7 +316,14 @@ export function channelContext(
   messages: ReadonlyArray<BotMessage>,
   speaker: (id: string) => string,
 ): string {
+  const superseded = new Set<number>();
+  for (const message of messages) {
+    if (message.card?.kind === "task-report" && message.card.supersedes !== undefined) {
+      superseded.add(message.card.supersedes);
+    }
+  }
   return messages
+    .filter((message) => !superseded.has(message.seq))
     .slice(-14)
     .map((message) => {
       const card = message.card;
@@ -336,13 +343,21 @@ export function channelContext(
     .join("\n");
 }
 
-/** Extracts the first paragraph (before the first blank line) for Mira-style main-flow echo. */
+/** Extracts the first paragraph (skipping a standalone markdown heading) for Mira-style main-flow echo. */
 export function firstParagraph(text: string): string {
-  const normalized = text.replace(/\r\n/g, "\n").trim();
-  if (normalized === "") return "";
-  const split = normalized.indexOf("\n\n");
-  const head = split < 0 ? normalized : normalized.slice(0, split).trim();
-  return brief(head, 420);
+  const paragraphs = text
+    .replace(/\r\n/g, "\n")
+    .trim()
+    .split(/\n\s*\n/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  let head = paragraphs[0] ?? "";
+  if (head === "") return "";
+  if (/^#{1,6}\s/.test(head) && !head.includes("\n") && paragraphs[1] !== undefined) {
+    head = paragraphs[1];
+  }
+  const cleaned = head.replace(/^#{1,6}\s+/gm, "").trim();
+  return brief(cleaned, 420);
 }
 
 export function brief(text: string, max: number): string {

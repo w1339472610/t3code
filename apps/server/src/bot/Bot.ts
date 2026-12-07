@@ -257,6 +257,32 @@ function describe(cause: unknown): string {
   return String(cause);
 }
 
+/** Resolves the main-flow message a `task-report` should quote: never quote an internal `task-note` relay. */
+export function resolveMainReportReplyTo(
+  messages: ReadonlyArray<BotMessage>,
+  task: Pick<BotTask, "channelId" | "requestSeq" | "answerSeq">,
+): number {
+  if (task.answerSeq === undefined) return task.requestSeq;
+  const answer = messages.find(
+    (candidate) => candidate.channelId === task.channelId && candidate.seq === task.answerSeq,
+  );
+  if (answer === undefined) return task.requestSeq;
+  if (answer.thread === undefined) return answer.seq;
+  if (answer.card?.kind === "task-note" && answer.replyTo !== undefined) {
+    const relayedFrom = messages.find(
+      (candidate) => candidate.channelId === task.channelId && candidate.seq === answer.replyTo,
+    );
+    if (
+      relayedFrom !== undefined &&
+      relayedFrom.thread === undefined &&
+      relayedFrom.by === "user"
+    ) {
+      return relayedFrom.seq;
+    }
+  }
+  return task.requestSeq;
+}
+
 function nextSeq(state: StoredState, channelId: string): number {
   return (
     state.messages.reduce((highest, message) => {
@@ -1167,19 +1193,32 @@ const make = Effect.gen(function* () {
                 createdAt,
               },
             ]);
+      let previousReportSeq: number | undefined;
+      for (const candidate of withTopicResult.messages) {
+        if (
+          candidate.channelId === task.channelId &&
+          candidate.thread === undefined &&
+          candidate.card?.kind === "task-report" &&
+          candidate.card.taskId === taskId &&
+          (previousReportSeq === undefined || candidate.seq > previousReportSeq)
+        ) {
+          previousReportSeq = candidate.seq;
+        }
+      }
       const withMainState = withMessages(withTopicResult, [
         {
           seq: nextSeq(withTopicResult, task.channelId),
           channelId: task.channelId,
           by: task.requesterId,
           text: reportText,
-          replyTo: task.answerSeq ?? task.requestSeq,
+          replyTo: resolveMainReportReplyTo(withTopicResult.messages, task),
           mentions: [],
           card: {
             kind: "task-report",
             state: outcome === "done" ? "done" : "failed",
             notes: [],
             ...(wrapReason !== undefined ? { wrapReason } : {}),
+            ...(previousReportSeq !== undefined ? { supersedes: previousReportSeq } : {}),
             taskId,
             title: task.title,
           },
@@ -2023,12 +2062,15 @@ const make = Effect.gen(function* () {
     const words = text.trim();
     if (doer === undefined) return "接这件活的助手已经不在了。";
     if (words === "") return "补充是空的，没有转。";
+    const callerTurn = turns.get(threadId);
+    const callerRequestSeq =
+      callerTurn?.channelId === task.channelId ? callerTurn.requests.at(-1) : undefined;
     const noteSeq = (yield* post({
       channelId: task.channelId,
       by: from?.id ?? task.requesterId,
       text: words,
       thread: task.recordSeq,
-      replyTo: task.recordSeq,
+      replyTo: callerRequestSeq ?? task.recordSeq,
       mentions: [doer.id],
       card: {
         kind: "task-note",

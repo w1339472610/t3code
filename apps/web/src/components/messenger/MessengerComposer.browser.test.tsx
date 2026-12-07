@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "./messenger.css";
@@ -299,7 +299,7 @@ it("sends what was typed when nothing matches", async () => {
   await expect.element(input).toHaveTextContent("");
 });
 
-it("stages a quoted selection as a chip, edits it, and sends it ahead of the words", async () => {
+it("inserts a quoted selection as an inline citation chip, edits it via popover, and sends it", async () => {
   const send = vi.fn();
   let quote: ((text: string) => boolean) | undefined;
   const { screen, input } = await mount(channel, send, (registered) => {
@@ -308,12 +308,13 @@ it("stages a quoted selection as a chip, edits it, and sends it ahead of the wor
 
   quote!("引用第一段话");
   await expect.element(screen.getByText("引用第一段话")).toBeVisible();
+  expect(input.element().querySelector('[data-bot-quote-chip="true"]')).not.toBeNull();
 
   await userEvent.click(screen.getByRole("button", { name: "编辑引用" }));
-  const editor = screen.getByRole("textbox", { name: "编辑引用内容" });
+  const editor = page.getByRole("textbox", { name: "编辑引用内容" });
   await userEvent.clear(editor);
   await userEvent.type(editor, "改成引用第二段话");
-  await userEvent.click(screen.getByRole("button", { name: "保存" }));
+  await userEvent.click(page.getByRole("button", { name: "保存" }));
 
   await expect.element(screen.getByText("改成引用第二段话")).toBeVisible();
   await userEvent.keyboard("帮我看看");
@@ -321,7 +322,7 @@ it("stages a quoted selection as a chip, edits it, and sends it ahead of the wor
 
   expect(send).toHaveBeenCalledExactlyOnceWith(
     channel.id,
-    "改成引用第二段话\n\n帮我看看",
+    "改成引用第二段话 帮我看看",
     undefined,
     undefined,
   );

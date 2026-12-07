@@ -16036,14 +16036,13 @@
   "e1fcc4b74faaae02": "Tastenkürzel entfernen…",
   "efa55bbb1d3aa45e": "Änderungen prüfen",
   "3e02b74615e20d82": "Manuelle Einrichtung",
-  "1888994c141615db": [
+  "0f5532f79ca2d3b1": [
     "Turn capture off in Otto to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "Ich habe das Tastenkürzel hinzugefügt",
   "cfbbe439fd61d6dd": "Zu verbindendes ChatGPT-Konto",
@@ -21102,9 +21101,7 @@
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "999019b8ef1f2c1a": "Zu Sitzungen wechseln",
-  "17d396c99695bbe1": "Zu Nachrichten wechseln",
-  "84173d68900b5a55": "Nachrichten",
-  "a9346ae6fb2973e6": "Sitzungen",
+  "60a911333dd2bc4a": "Zu Assistenten wechseln",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

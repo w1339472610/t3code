@@ -71,6 +71,36 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     tasksById.set(task.id, adaptTask(task, now));
   }
 
+  // Mirror Mira's Z1t fold: newer main-flow task-reports supersede earlier reports for the same
+  // task and mark the originating dispatch card as reported.
+  const supersededReportKeys = new Set<string>();
+  const latestReportSeqByTask = new Map<string, number>();
+  const reportedTaskKeys = new Set<string>();
+  for (const message of snapshot.messages) {
+    if (message.thread !== undefined || message.card?.kind !== "task-report") continue;
+    const taskId = message.card.taskId;
+    if (message.card.supersedes !== undefined) {
+      supersededReportKeys.add(`${message.channelId}#${message.card.supersedes}`);
+    }
+    if (taskId !== undefined) {
+      const taskKey = `${message.channelId}#${taskId}`;
+      reportedTaskKeys.add(taskKey);
+      const prevLatest = latestReportSeqByTask.get(taskKey);
+      if (prevLatest === undefined || message.seq > prevLatest) {
+        latestReportSeqByTask.set(taskKey, message.seq);
+      }
+    }
+  }
+  for (const message of snapshot.messages) {
+    if (message.thread !== undefined || message.card?.kind !== "task-report") continue;
+    const taskId = message.card.taskId;
+    if (taskId === undefined) continue;
+    const latestSeq = latestReportSeqByTask.get(`${message.channelId}#${taskId}`);
+    if (latestSeq !== undefined && message.seq < latestSeq) {
+      supersededReportKeys.add(`${message.channelId}#${message.seq}`);
+    }
+  }
+
   const messages: MxMessage[] = snapshot.messages.map((message) => {
     const card = message.card;
     const task = card?.taskId === undefined ? undefined : tasksById.get(card.taskId);
@@ -81,6 +111,15 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       kind = "answer";
     }
 
+    const superseded =
+      card?.kind === "task-report" &&
+      message.thread === undefined &&
+      supersededReportKeys.has(`${message.channelId}#${message.seq}`);
+    const reported =
+      card?.kind === "task" &&
+      card.taskId !== undefined &&
+      reportedTaskKeys.has(`${message.channelId}#${card.taskId}`);
+
     const text =
       message.text !== ""
         ? message.text
@@ -89,6 +128,8 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
           : "";
 
     const wrapAsk =
+      !superseded &&
+      !reported &&
       ((card?.kind === "task" && card.wrapReason !== undefined) ||
         card?.kind === "task-report" ||
         (card?.kind === "task-result" && message.thread === undefined)) &&
@@ -172,6 +213,8 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
           }),
       ...(task === undefined ? {} : { task }),
       ...(wrapAsk === undefined ? {} : { wrapAsk }),
+      ...(superseded ? { superseded: true } : {}),
+      ...(reported ? { reported: true } : {}),
       ...(pictures.length === 0 ? {} : { pictures }),
       ...(files.length === 0 ? {} : { files }),
       ...(message.files === undefined || message.files.length === 0
@@ -196,7 +239,11 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
   for (const message of messages) {
     const prev = lastAtByRoom.get(message.roomId) ?? 0;
     if (message.at > prev) lastAtByRoom.set(message.roomId, message.at);
-    if (message.by !== ME && message.seq > (readSeqByRoom.get(message.roomId) ?? 0)) {
+    if (
+      message.by !== ME &&
+      message.superseded !== true &&
+      message.seq > (readSeqByRoom.get(message.roomId) ?? 0)
+    ) {
       unreadByRoom.set(message.roomId, (unreadByRoom.get(message.roomId) ?? 0) + 1);
       if (message.wrapAsk !== undefined) unreadWrapAskRooms.add(message.roomId);
     }

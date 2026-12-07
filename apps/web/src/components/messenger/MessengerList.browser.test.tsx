@@ -240,3 +240,36 @@ it("mutes settled session avatars to grayscale until hovered", async () => {
   await expect.poll(() => getComputedStyle(avatar!).filter).toBe("grayscale(0)");
   await expect.poll(() => getComputedStyle(avatar!).opacity).toBe("1");
 });
+
+it("positions the new button tooltip below and hides it while the menu is open", async () => {
+  await using screen = await render(
+    <div className="mx-bot-sidebar">
+      <MessengerList
+        space={space}
+        now={0}
+        roomId={room.id}
+        onOpenRoom={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onCreateChannel={vi.fn()}
+        onCreateAssistant={vi.fn()}
+        onArchiveTask={vi.fn()}
+        onDeleteRoom={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const newButton = screen.getByRole("button", { name: "新建" }).element();
+  expect(newButton).toBeInstanceOf(HTMLElement);
+  expect(newButton.getAttribute("data-tip")).toBe("新建");
+  expect(newButton.getAttribute("data-tip-pos")).toBe("below");
+  expect(getComputedStyle(newButton).position).toBe("relative");
+  expect(Number.parseFloat(getComputedStyle(newButton, "::after").top)).toBeGreaterThanOrEqual(
+    newButton.getBoundingClientRect().height,
+  );
+
+  await userEvent.click(newButton);
+  expect(newButton.getAttribute("aria-expanded")).toBe("true");
+  expect(newButton.getAttribute("data-tip")).toBeNull();
+});

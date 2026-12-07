@@ -220,6 +220,15 @@ describe("mention items", () => {
           kind: "answer",
           fileRefs: [{ path: "/Users/wcl/fde/lead.md", name: "lead.md" }],
         },
+        {
+          seq: 4,
+          roomId: "ch-fde",
+          by: "dev",
+          at: 16,
+          text: "源码文件",
+          kind: "answer",
+          fileRefs: [{ path: "/Users/wcl/fde/AppSidebarLayout.tsx", name: "AppSidebarLayout.tsx" }],
+        },
       ],
     };
 
@@ -228,6 +237,7 @@ describe("mention items", () => {
       "@文件[/Users/wcl/fde/lead.md]",
       "@文件[/Users/wcl/fde/report.md]",
     ]);
+    expect(channelDocs.some((item) => item.title === "AppSidebarLayout.tsx")).toBe(false);
 
     const dmDocs = fileMentions(space, dmRoom);
     expect(dmDocs.map((item) => [item.title, item.insert])).toStrictEqual([

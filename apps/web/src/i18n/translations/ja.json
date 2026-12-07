@@ -15169,14 +15169,13 @@
   "e1fcc4b74faaae02": "ショートカットを削除…",
   "efa55bbb1d3aa45e": "変更を確認",
   "3e02b74615e20d82": "手動セットアップ",
-  "1888994c141615db": [
+  "0f5532f79ca2d3b1": [
     "Turn capture off in Otto to stop it. Remove the shortcut from ",
     {
       "i": 1,
       "v": "v"
     },
-    " ",
-    "to free up the keys."
+    " to free up the keys."
   ],
   "4bf700ad94c0c486": "ショートカットを追加しました",
   "cfbbe439fd61d6dd": "接続する ChatGPT アカウント",
@@ -20146,9 +20145,7 @@
   "2fbd421139ce3c29": "戻る",
   "c4828c33d09ed09c": "進む",
   "999019b8ef1f2c1a": "セッションに切り替える",
-  "17d396c99695bbe1": "メッセージに切り替える",
-  "84173d68900b5a55": "メッセージ",
-  "a9346ae6fb2973e6": "セッション",
+  "60a911333dd2bc4a": "アシスタントに切り替える",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

@@ -178,3 +178,59 @@ it("shows only the highest-priority pending state without counts when both waiti
   expect(toggle?.textContent?.trim()).toBe("待处理");
   expect(toggle?.querySelector(".mx-head-dots")).toBeNull();
 });
+
+it("shows completed tasks in a dispatcher DM focus card just like assistant DMs", async () => {
+  const actions = makeActions();
+  const space = makeSpace([
+    makeTask({
+      id: "t-done",
+      title: "评审 Mermaid 点餐流程技术方案",
+      status: "done",
+      archived: true,
+    }),
+  ]);
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 900, height: 600 }}>
+      <MessengerConversation
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        now={space.now}
+        userName="你"
+        actions={actions}
+        replyTo={null}
+        tasksOpen={false}
+        settingsOpen={false}
+        mediaOpen={false}
+        hasDrawer
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel={null}
+        botSpace={BOT_SPACE}
+        providers={[]}
+        onToggleSettings={vi.fn()}
+        onToggleMedia={vi.fn()}
+        onToggleRightPanel={vi.fn()}
+        demo={false}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const toggle = screen.container.querySelector<HTMLButtonElement>("[data-focus-card-toggle]");
+  expect(toggle).not.toBeNull();
+  await userEvent.click(toggle!);
+
+  const focusCard = screen.getByRole("complementary", { name: "对话事项" });
+  await expect.element(focusCard.getByText("当前无待办")).toBeVisible();
+  const doneToggle = focusCard.getByRole("button", { name: /已收尾/ });
+  await expect.element(doneToggle).toBeVisible();
+
+  await userEvent.click(doneToggle);
+  const taskButton = focusCard.getByRole("button", { name: /评审 Mermaid 点餐流程技术方案/ });
+  await expect.element(taskButton).toBeVisible();
+
+  await userEvent.click(taskButton);
+  expect(actions.openThread).toHaveBeenCalledExactlyOnceWith("dm-mira", 1);
+});

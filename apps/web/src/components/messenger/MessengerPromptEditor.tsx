@@ -12,10 +12,15 @@ import {
   type NodeViewProps,
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { PencilIcon, QuoteIcon } from "lucide-react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { useTheme } from "~/hooks/useTheme";
+import { textDirection } from "~/textDirection";
 
+import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { BotMentionPill, type BotMentionChipKind } from "./BotMentionPill";
 import { mentionAt, type MentionItem } from "./mentions";
 
@@ -31,6 +36,7 @@ export interface MessengerPromptEditorHandle {
   readonly getText: () => string;
   readonly setText: (text: string, selection?: { start: number; end: number }) => void;
   readonly insertMention: (from: number, to: number, item: MentionItem) => void;
+  readonly insertQuote: (text: string) => boolean;
   readonly insertTextAtEnd: (
     insertion: string,
     options?: { ensureLeadingBoundary?: boolean },
@@ -43,6 +49,195 @@ export interface MessengerPromptEditorHandle {
 }
 
 const BOT_MENTION_NODE_NAME = "botMention";
+const BOT_QUOTE_NODE_NAME = "botQuote";
+
+const QUOTE_NODE_SELECTION_CLASS_NAME =
+  "relative inline-flex min-w-0 max-w-full select-none items-baseline align-baseline [&.ProseMirror-selectednode]:after:pointer-events-none [&.ProseMirror-selectednode]:after:absolute [&.ProseMirror-selectednode]:after:inset-0 [&.ProseMirror-selectednode]:after:rounded-sm [&.ProseMirror-selectednode]:after:bg-[Highlight] [&.ProseMirror-selectednode]:after:opacity-30 [&.ProseMirror-selectednode]:after:content-['']";
+
+function BotQuoteNodeView({ node, editor, getPos, updateAttributes }: NodeViewProps) {
+  const text = (node.attrs.text as string) ?? "";
+  const label = text.replace(/\s+/g, " ").trim();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(text);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+
+  const restoreEditorFocus = () => {
+    const pos = getPos();
+    if (typeof pos === "number") {
+      const afterNode = pos + node.nodeSize;
+      const doc = editor.state.doc;
+      const nextChar =
+        afterNode < doc.content.size ? doc.textBetween(afterNode, afterNode + 1) : "";
+      const targetPos = nextChar === " " ? afterNode + 1 : afterNode;
+      editor.commands.focus(Math.min(targetPos, doc.content.size));
+      return;
+    }
+    editor.commands.focus();
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setDraft(text);
+    }
+    setOpen(nextOpen);
+  };
+
+  const handleSave = () => {
+    const trimmed = draft.trim();
+    if (trimmed.length === 0) {
+      setOpen(false);
+      const pos = getPos();
+      if (typeof pos === "number") {
+        editor
+          .chain()
+          .focus()
+          .deleteRange({ from: pos, to: pos + node.nodeSize })
+          .run();
+      }
+      return;
+    }
+    updateAttributes({ text: trimmed });
+    setOpen(false);
+    restoreEditorFocus();
+  };
+
+  const handleCancel = () => {
+    setOpen(false);
+    restoreEditorFocus();
+  };
+
+  return (
+    <NodeViewWrapper
+      as="span"
+      className={QUOTE_NODE_SELECTION_CLASS_NAME}
+      contentEditable={false}
+      spellCheck={false}
+      data-bot-quote-chip="true"
+    >
+      <ContextChip kind="citation" contentEditable={false}>
+        <QuoteIcon aria-hidden="true" />
+        <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
+          {label}
+        </ContextChipLabel>
+        <Popover open={open} onOpenChange={handleOpenChange}>
+          <PopoverTrigger
+            aria-label="编辑引用"
+            render={<ContextChipAction />}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <PencilIcon aria-hidden="true" />
+          </PopoverTrigger>
+          {open ? (
+            <PopoverPopup
+              ref={popupRef}
+              side="top"
+              align="end"
+              width="md"
+              padding="compact"
+              aria-label="编辑引用"
+              initialFocus={() => {
+                const input = textareaRef.current;
+                if (input) {
+                  input.focus({ preventScroll: true });
+                  input.setSelectionRange(input.value.length, input.value.length);
+                  input.scrollTop = input.scrollHeight;
+                }
+                return false;
+              }}
+              finalFocus={() => {
+                const activeElement = document.activeElement;
+                if (
+                  activeElement === document.body ||
+                  (activeElement !== null && popupRef.current?.contains(activeElement))
+                ) {
+                  restoreEditorFocus();
+                }
+                return false;
+              }}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <div
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    handleCancel();
+                  }
+                }}
+              >
+                <textarea
+                  ref={textareaRef}
+                  aria-label="编辑引用内容"
+                  rows={2}
+                  dir={textDirection(draft)}
+                  className="field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm"
+                  value={draft}
+                  onChange={(event) => setDraft(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === "Enter" &&
+                      !event.shiftKey &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229
+                    ) {
+                      event.preventDefault();
+                      handleSave();
+                    }
+                  }}
+                />
+                <div className="mt-2 flex items-center justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    tabIndex={-1}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={handleCancel}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    size="xs"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={handleSave}
+                  >
+                    保存
+                  </Button>
+                </div>
+              </div>
+            </PopoverPopup>
+          ) : null}
+        </Popover>
+      </ContextChip>
+    </NodeViewWrapper>
+  );
+}
+
+const BotQuoteExtension = Node.create({
+  name: BOT_QUOTE_NODE_NAME,
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      text: { default: "" },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-bot-quote]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-bot-quote": "", ...HTMLAttributes }];
+  },
+  renderText({ node }) {
+    return (node.attrs.text as string) ?? "";
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(BotQuoteNodeView);
+  },
+});
 
 function BotMentionNodeView({ node }: NodeViewProps) {
   const { resolvedTheme } = useTheme();
@@ -153,6 +348,8 @@ function serializeFragment(fragment: Fragment): string {
       inlineText += "\n";
     } else if (node.type.name === BOT_MENTION_NODE_NAME) {
       inlineText += (node.attrs.raw as string) ?? "";
+    } else if (node.type.name === BOT_QUOTE_NODE_NAME) {
+      inlineText += (node.attrs.text as string) ?? "";
     } else if (node.content.size > 0) {
       inlineText += serializeFragment(node.content);
     }
@@ -173,6 +370,8 @@ function serializeInline(fragment: Fragment): string {
       out += "\n";
     } else if (node.type.name === BOT_MENTION_NODE_NAME) {
       out += (node.attrs.raw as string) ?? "";
+    } else if (node.type.name === BOT_QUOTE_NODE_NAME) {
+      out += (node.attrs.text as string) ?? "";
     }
   });
   return out;
@@ -237,6 +436,14 @@ function serializedOffsetToPos(doc: ProseMirrorNode, targetOffset: number): numb
           return;
         }
         offset += len;
+      } else if (child.type.name === BOT_QUOTE_NODE_NAME) {
+        const len = ((child.attrs.text as string) ?? "").length;
+        if (clampedTarget <= offset + len) {
+          resultPos = clampedTarget <= offset ? childStart : childStart + child.nodeSize;
+          found = true;
+          return;
+        }
+        offset += len;
       }
       childOffset += child.nodeSize;
     });
@@ -294,6 +501,17 @@ function posToSerializedOffset(doc: ProseMirrorNode, targetPos: number): number 
         offset += 1;
       } else if (child.type.name === BOT_MENTION_NODE_NAME) {
         const len = ((child.attrs.raw as string) ?? "").length;
+        if (targetPos <= childStart) {
+          done = true;
+          return;
+        }
+        offset += len;
+        if (targetPos <= childEnd) {
+          done = true;
+          return;
+        }
+      } else if (child.type.name === BOT_QUOTE_NODE_NAME) {
+        const len = ((child.attrs.text as string) ?? "").length;
         if (targetPos <= childStart) {
           done = true;
           return;
@@ -449,6 +667,7 @@ export function MessengerPromptEditor({
         }),
         Paragraph.extend({ selectable: false }),
         BotMentionExtension,
+        BotQuoteExtension,
         sendOnEnterExtension,
       ],
       content: parseBotTextToDoc(initialText, knownAssistants),
@@ -585,18 +804,46 @@ export function MessengerPromptEditor({
         ];
         editor.chain().focus().insertContentAt({ from, to }, nodes).run();
       },
+      insertQuote: (quoteText) => {
+        if (!editor || editor.isDestroyed) return false;
+        const trimmed = quoteText.trim();
+        if (trimmed.length === 0) return false;
+        const { state } = editor;
+        const endPos = Math.max(1, state.doc.content.size - 1);
+        const beforeChar = endPos > 1 ? state.doc.textBetween(endPos - 1, endPos) : "";
+        const needsLeadingSpace = beforeChar.length > 0 && !/\s/.test(beforeChar);
+        const nodes: JSONContent[] = [
+          ...(needsLeadingSpace ? [{ type: "text", text: " " }] : []),
+          {
+            type: BOT_QUOTE_NODE_NAME,
+            attrs: { text: trimmed },
+          },
+          { type: "text", text: " " },
+        ];
+        editor.chain().focus("end").insertContentAt(endPos, nodes).run();
+        return true;
+      },
       insertTextAtEnd: (insertion, options) => {
         if (!editor || editor.isDestroyed) return;
-        const current = serializeBotDoc(editor.state.doc);
+        const { state } = editor;
+        const current = serializeBotDoc(state.doc);
         const needsSpace =
           options?.ensureLeadingBoundary === true &&
           current.length > 0 &&
           !/\s$/.test(current) &&
           !/^\s/.test(insertion);
-        const nextValue = `${current}${needsSpace ? " " : ""}${insertion}`;
-        const docJson = parseBotTextToDoc(nextValue, callbacksRef.current.knownAssistants);
-        editor.commands.setContent(docJson, { emitUpdate: true });
-        editor.commands.focus("end");
+        const combined = `${needsSpace ? " " : ""}${insertion}`;
+        const lines = combined.split("\n");
+        const nodes: JSONContent[] = [];
+        lines.forEach((line, index) => {
+          if (index > 0) {
+            nodes.push({ type: "hardBreak" });
+          }
+          nodes.push(...parseLineToInlineContent(line, callbacksRef.current.knownAssistants));
+        });
+        if (nodes.length === 0) return;
+        const endPos = Math.max(1, state.doc.content.size - 1);
+        editor.chain().focus("end").insertContentAt(endPos, nodes).run();
       },
       focus: () => {
         if (!editor || editor.isDestroyed) return;

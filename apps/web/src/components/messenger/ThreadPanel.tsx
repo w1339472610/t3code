@@ -135,7 +135,7 @@ export function ThreadPanel(props: {
     <aside className="mx-drawer" data-kind="thread" aria-label="话题">
       <div className="mx-drawer-head">
         <div className="mx-thread-head-main">
-          {renaming ? (
+          {renaming && (
             <input
               type="text"
               className="mx-thread-rename-input"
@@ -154,12 +154,12 @@ export function ThreadPanel(props: {
                 }
               }}
             />
-          ) : (
-            <h2>{title}</h2>
           )}
-          <div className="mx-thread-crumb">
-            {props.room.title} › {title}
-          </div>
+          {!renaming && (
+            <div className="mx-thread-crumb">
+              {props.room.title} › {title}
+            </div>
+          )}
         </div>
         <div className="mx-thread-head-acts">
           {status}

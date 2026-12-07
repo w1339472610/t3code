@@ -157,6 +157,8 @@ export const BotMessageCard = Schema.Struct({
   tookMs: Schema.optionalKey(Schema.Number),
   /** Why the task looks finished, for 「看着做完了：…。要收尾吗？」. */
   wrapReason: Schema.optionalKey(Schema.String),
+  /** Previous main-flow `task-report` seq replaced by this newer report. */
+  supersedes: Schema.optionalKey(Schema.Number),
   taskId: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
   reason: Schema.optionalKey(Schema.String),

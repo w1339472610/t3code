@@ -197,6 +197,10 @@ export interface MxMessage {
   digest?: MxDigest;
   /** The host's question under a report: 「看着做完了：…。要收尾吗？」 */
   wrapAsk?: string;
+  /** True when a newer main-flow `task-report` for the same task replaced this report. */
+  superseded?: boolean;
+  /** True on a `dispatch` message once at least one main-flow `task-report` has landed. */
+  reported?: boolean;
   /** Sent on someone's behalf. */
   via?: string;
 }
@@ -304,7 +308,7 @@ export function speakerName(space: MxSpace, by: string, userName: string): strin
 
 export function roomMessages(space: MxSpace, roomId: string, thread?: number): MxMessage[] {
   return space.messages
-    .filter((message) => message.roomId === roomId)
+    .filter((message) => message.roomId === roomId && message.superseded !== true)
     .filter((message) =>
       thread === undefined ? message.thread === undefined : message.thread === thread,
     )

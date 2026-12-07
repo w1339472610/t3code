@@ -2,7 +2,7 @@ import type { BotSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
-import { ME } from "./messengerModel";
+import { ME, roomMessages } from "./messengerModel";
 
 describe("adaptBotSnapshot", () => {
   it("maps channels, DMs, unread counts, live progress, and task results", () => {
@@ -235,5 +235,141 @@ describe("adaptBotSnapshot", () => {
     expect(space.rooms[0]?.avatar).toBeUndefined();
     expect(space.rooms[1]?.members).toEqual([ME, "lead"]);
     expect(space.rooms[1]?.avatar).toEqual({ kind: "emoji", emoji: "🚀", ink: "#9a74f7" });
+  });
+
+  it("folds superseded task-reports out of roomMessages and marks dispatch as reported", () => {
+    const snapshot: BotSnapshot = {
+      seq: 2,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          tagline: "派活",
+          job: "",
+          canDispatch: true,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+        {
+          id: "dev",
+          name: "开发助手",
+          tagline: "写代码",
+          job: "",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+      ],
+      channels: [
+        {
+          id: "general",
+          name: "大厅",
+          kind: "channel",
+          readSeq: 1,
+          createdAt: "2026-12-05T03:00:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          channelId: "general",
+          by: "user",
+          text: "看看这个方案",
+          mentions: ["lead"],
+          createdAt: "2026-12-05T03:01:00.000Z",
+        },
+        {
+          seq: 2,
+          channelId: "general",
+          by: "lead",
+          text: "已交给开发助手",
+          replyTo: 1,
+          mentions: [],
+          card: {
+            kind: "task",
+            state: "done",
+            notes: [],
+            wrapReason: "评审方案",
+            taskId: "t-1",
+            title: "评审方案",
+          },
+          createdAt: "2026-12-05T03:01:05.000Z",
+        },
+        {
+          seq: 3,
+          channelId: "general",
+          by: "lead",
+          text: "第一轮结论",
+          replyTo: 1,
+          mentions: [],
+          card: {
+            kind: "task-report",
+            state: "done",
+            notes: [],
+            wrapReason: "评审方案",
+            taskId: "t-1",
+            title: "评审方案",
+          },
+          createdAt: "2026-12-05T03:02:00.000Z",
+        },
+        {
+          seq: 4,
+          channelId: "general",
+          by: "lead",
+          text: "第二轮更新后的结论",
+          replyTo: 1,
+          mentions: [],
+          card: {
+            kind: "task-report",
+            state: "done",
+            notes: [],
+            wrapReason: "评审方案",
+            supersedes: 3,
+            taskId: "t-1",
+            title: "评审方案",
+          },
+          createdAt: "2026-12-05T03:05:00.000Z",
+        },
+      ],
+      tasks: [
+        {
+          id: "t-1",
+          title: "评审方案",
+          brief: "评审",
+          requesterId: "lead",
+          doerId: "dev",
+          channelId: "general",
+          requestSeq: 1,
+          recordSeq: 2,
+          threadId: "bot:task:1",
+          projectId: "proj:1",
+          status: "done",
+          result: "第二轮更新后的结论",
+          createdAt: "2026-12-05T03:01:05.000Z",
+          endedAt: "2026-12-05T03:05:00.000Z",
+        },
+      ],
+      inbox: [],
+      bindings: [],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-05T03:06:00.000Z"));
+    const dispatch = space.messages.find((message) => message.seq === 2);
+    const oldReport = space.messages.find((message) => message.seq === 3);
+    const latestReport = space.messages.find((message) => message.seq === 4);
+
+    expect(dispatch?.reported).toBe(true);
+    expect(dispatch?.wrapAsk).toBeUndefined();
+    expect(oldReport?.superseded).toBe(true);
+    expect(oldReport?.wrapAsk).toBeUndefined();
+    expect(latestReport?.superseded).toBeUndefined();
+    expect(latestReport?.wrapAsk).toBe("评审方案");
+
+    expect(roomMessages(space, "general").map((message) => message.seq)).toEqual([1, 2, 4]);
+    expect(space.rooms[0]?.unread).toBe(2);
   });
 });
