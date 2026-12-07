@@ -1,10 +1,4 @@
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ArrowUpDownIcon,
-  ChartNoAxesColumnIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo, useRef, useState } from "react";
@@ -172,20 +166,6 @@ function HistoryNavigationButton({
   );
 }
 
-function OttoBrandMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 128 128" fill="none" aria-hidden="true" className={className}>
-      <rect x="16" y="20" width="70" height="54" rx="27" fill="currentColor" fillOpacity="0.38" />
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M69 54H85A27 27 0 0 1 85 108H69A27 27 0 0 1 69 54ZM85 73A8 8 0 1 0 85 89A8 8 0 1 0 85 73Z"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const navigate = useNavigate();
   const router = useRouter();
@@ -259,56 +239,136 @@ function WorkspaceModeRoller({
   onSelectMode?: (target: "bot" | "sessions") => void;
 }) {
   const gt = useGT();
+  const label = isBotMode ? gt`Switch to Sessions` : gt`Switch to Assistants`;
 
-  return (
+  const button = (
     <button
       type="button"
       aria-pressed={isBotMode}
-      aria-label={isBotMode ? gt`Switch to Sessions` : gt`Switch to Messages`}
+      aria-label={label}
       data-mode={isBotMode ? "bot" : "sessions"}
       onClick={() => onSelectMode?.(isBotMode ? "sessions" : "bot")}
       className={cn(
-        "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full border pr-1.5 pl-1 text-xs font-medium whitespace-nowrap transition-colors outline-hidden active:scale-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
+        "group/switch relative inline-flex h-7 w-14.5 shrink-0 cursor-pointer items-center justify-between rounded-full border p-0.5 transition-[background-color,border-color,transform] duration-200 outline-hidden active:scale-95 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset motion-reduce:transition-none",
         onBackdrop
-          ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
-          : "border-border/70 bg-sidebar-row-hover/70 text-foreground hover:bg-background",
+          ? "border-white/20 bg-white/12 text-white"
+          : "border-foreground/12 bg-foreground/8 text-foreground shadow-2xs",
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex size-5 shrink-0 items-center justify-center rounded-full",
-          onBackdrop ? "bg-white/15 text-white" : "bg-foreground text-background",
+          "pointer-events-none absolute top-0.5 left-0.5 z-0 h-5.5 w-6.5 rounded-full shadow-sm transition-transform duration-300 ease-out motion-reduce:transition-none",
+          onBackdrop ? "bg-white" : "bg-foreground",
+          isBotMode
+            ? "translate-x-0 group-hover/switch:translate-x-0.5"
+            : "translate-x-6.5 group-hover/switch:translate-x-6",
+        )}
+      />
+      <span
+        aria-hidden="true"
+        className={cn(
+          "pointer-events-none relative z-10 inline-flex h-5.5 w-6.5 items-center justify-center transition-[color,opacity] duration-200 motion-reduce:transition-none",
+          onBackdrop
+            ? isBotMode
+              ? "text-black opacity-100"
+              : "text-white opacity-50 group-hover/switch:opacity-85"
+            : isBotMode
+              ? "text-background opacity-100"
+              : "text-foreground opacity-50 group-hover/switch:opacity-85",
         )}
       >
-        <OttoBrandMark className="size-3" />
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <rect
+            x="1.5"
+            y="3.1"
+            width="13"
+            height="9.8"
+            rx="4.9"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            className={cn(
+              "transition-opacity duration-200 motion-reduce:transition-none",
+              isBotMode ? "opacity-0" : "opacity-100",
+            )}
+          />
+          <g
+            className={cn(
+              "origin-center transition-transform duration-200 ease-out motion-reduce:transition-none",
+              isBotMode
+                ? "scale-100 group-hover/switch:translate-x-px"
+                : "scale-75 group-hover/switch:scale-85",
+            )}
+          >
+            <ellipse cx="5.7" cy="8" rx="1.45" ry="2.55" fill="currentColor" />
+            <ellipse
+              cx="10.3"
+              cy="8"
+              rx="1.45"
+              ry="2.55"
+              fill="currentColor"
+              style={{ transformBox: "fill-box", transformOrigin: "center" }}
+              className="transition-transform duration-200 group-hover/switch:scale-y-30 motion-reduce:transition-none"
+            />
+          </g>
+        </svg>
       </span>
       <span
         aria-hidden="true"
-        className={cn("font-medium", onBackdrop ? "text-white/45" : "text-muted-foreground/70")}
-      >
-        ·
-      </span>
-      <span aria-hidden="true" className="relative block h-4 overflow-hidden">
-        <span
-          style={{ translate: isBotMode ? "0 0" : "0 -16px" }}
-          className={cn(
-            "block transition-[translate] duration-200 ease-out motion-reduce:transition-none",
-          )}
-        >
-          <span className="block h-4 leading-4">{gt`Messages`}</span>
-          <span className="block h-4 leading-4">{gt`Sessions`}</span>
-        </span>
-      </span>
-      <ArrowUpDownIcon
-        aria-hidden="true"
         className={cn(
-          "size-3 shrink-0 transition-colors",
-          onBackdrop ? "text-white/55" : "text-muted-foreground/80",
+          "pointer-events-none relative z-10 inline-flex h-5.5 w-6.5 items-center justify-center transition-[color,opacity] duration-200 motion-reduce:transition-none",
+          onBackdrop
+            ? !isBotMode
+              ? "text-black opacity-100"
+              : "text-white opacity-45 group-hover/switch:opacity-85"
+            : !isBotMode
+              ? "text-background opacity-100"
+              : "text-foreground opacity-45 group-hover/switch:opacity-85",
         )}
-      />
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <circle cx="3.3" cy="4.6" r="1.25" fill="currentColor" />
+          <line
+            x1="6.3"
+            y1="4.6"
+            x2="13"
+            y2="4.6"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            className="transition-transform duration-200 group-hover/switch:translate-x-px motion-reduce:transition-none"
+          />
+          <line
+            x1="3.2"
+            y1="8.3"
+            x2="13"
+            y2="8.3"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            opacity="0.82"
+          />
+          <line
+            x1="3.2"
+            y1="12"
+            x2="10.2"
+            y2="12"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            opacity="0.68"
+            className="transition-transform duration-200 group-hover/switch:-translate-x-px motion-reduce:transition-none"
+          />
+        </svg>
+      </span>
     </button>
   );
+
+  if (!onSelectMode) {
+    return button;
+  }
+
+  return <SharedTooltipTrigger render={button} label={label} side="bottom" />;
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {

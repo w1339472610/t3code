@@ -88,7 +88,7 @@ export interface MxTask {
   threadId?: string | null;
 }
 
-/** A T3 Code session someone can `@` in a message, for an assistant to read it. */
+/** A Otto session someone can `@` in a message, for an assistant to read it. */
 export interface MxSession {
   threadId: string;
   title: string;

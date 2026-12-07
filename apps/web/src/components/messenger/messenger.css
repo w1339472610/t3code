@@ -3724,64 +3724,14 @@
 
 .mx-v2-fixed-top {
   flex-shrink: 0;
-  padding: 6px 10px 0;
+  padding: 8px 8px 0;
 }
 
 .mx-v2-search-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-bottom: 8px;
-}
-
-.mx-v2-search-box {
-  flex: 1;
-  min-width: 0;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 8px;
-  border-radius: 7px;
-  color: var(--mx-fg-5);
-  transition:
-    background-color 0.12s ease,
-    color 0.12s ease;
-}
-
-.mx-v2-search-box:hover,
-.mx-v2-search-box:focus-within {
-  background: var(--mx-row-hover);
-  color: var(--mx-fg);
-}
-
-.mx-v2-search-box input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--mx-fg);
-  font-size: 13px;
-  outline: none;
-}
-
-.mx-v2-search-box input::placeholder {
-  color: var(--mx-fg-5);
-}
-
-.mx-v2-search-clear {
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  color: var(--mx-fg-5);
-  cursor: pointer;
-}
-
-.mx-v2-search-clear:hover {
-  background: var(--mx-hover);
-  color: var(--mx-fg);
 }
 
 .mx-v2-kbd {

@@ -460,13 +460,13 @@ export function AppSidebarLayout({
   if (!isMessagesMode && !hasVisitedThreadSidebar) {
     setHasVisitedThreadSidebar(true);
   }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers last non-space route for Mira Bot <-> T3 Code mode toggle
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers last non-space route for Mira Bot <-> Otto mode toggle
   useEffect(() => {
     if (isSessionPath(pathname)) {
       setLastSessionPath(locationHref);
     }
   }, [pathname, locationHref]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (T3 Code) mode switch shortcuts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (Otto) mode switch shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isAppModalPage(pathname)) return;

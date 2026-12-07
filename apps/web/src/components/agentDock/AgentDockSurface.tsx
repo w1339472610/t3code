@@ -1,20 +1,40 @@
 // oxlint-disable shadcn/no-unknown-classes -- Uses dedicated scoped adock-* classes defined in agentDock.css.
-import type {
-  AgentDockAction,
-  AgentDockAssistantItem,
-  AgentDockOverlayPointerPolicy,
-  AgentDockProjection,
+import {
+  AGENT_DOCK_OVERLAY_WIDTH,
+  type AgentDockAction,
+  type AgentDockAssistantItem,
+  type AgentDockOverlayExtent,
+  type AgentDockOverlayPointerPolicy,
+  type AgentDockProjection,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { CheckIcon, PlusIcon, SettingsIcon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { BotFace } from "../messenger/Faces";
 import { useNow } from "../messenger/messengerHooks";
 import { getLoadedAt } from "../messenger/messengerUiStore";
 import { AgentDockQuickChat } from "./AgentDockQuickChat";
 import { clampAgentDockVerticalRatio } from "./agentDockModel";
 import "./agentDock.css";
+
+const DOCK_INTERACTIVE_SURFACES =
+  ".adock-pill-wrap, .adock-panel, .adock-toast, .adock-edge-sensor, .adock-edge-strip";
+const EXTENT_PAD_X = 32;
+const EXTENT_PAD_Y = 48;
+const CHAT_EXTENT_PAD_X = 18;
+const CHAT_EXTENT_PAD_Y = 16;
+const EXTENT_SLACK_PX = 4;
+const HIDDEN_STRIP_EXTENT: AgentDockOverlayExtent = { width: 20, height: 108 };
+const HIDDEN_SENSOR_EXTENT: AgentDockOverlayExtent = { width: 16, height: 240 };
 
 interface AgentDockSurfaceProps {
   readonly projection: AgentDockProjection;
@@ -52,11 +72,19 @@ export function AgentDockSurface({
   );
 
   const [hovered, setHovered] = useState(false);
+  const [pointerOverSurface, setPointerOverSurface] = useState(false);
+  const [pointerPressed, setPointerPressed] = useState(false);
   const [activeAssistantId, setActiveAssistantId] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
+  const [previewQuickChatScale, setPreviewQuickChatScale] = useState<number | null>(null);
+  const [measuredAnchor, setMeasuredAnchor] = useState<AgentDockOverlayExtent | null>(null);
 
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const pillWrapRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const prevHasInteractivePanelRef = useRef(false);
   const dragStateRef = useRef<{
     pointerId: number;
     startY: number;
@@ -73,9 +101,12 @@ export function AgentDockSurface({
   const effectiveRatio = dragRatio ?? settings.verticalRatio;
   const effectiveScale = overlay ? settings.scale : 1;
   const hasInteractivePanel = activeAssistant !== null || pickerOpen;
+  const visibleNoticeCount =
+    settings.showCompletedWork && !hasInteractivePanel ? completedNotices.length : 0;
   const isDragging = dragRatio !== null;
   const dockHidden = settings.autoHide && !hovered && !hasInteractivePanel && !isDragging;
   const showStrip = settings.autoHide && settings.showEdgeStrip && dockHidden;
+  const anchorTop = overlay ? "50%" : `${effectiveRatio * 100}%`;
   const pinnedIdSet = new Set(items.filter((item) => item.pinned).map((item) => item.id));
 
   const clearHideTimer = () => {
@@ -91,27 +122,158 @@ export function AgentDockSurface({
   };
 
   const scheduleHideDock = () => {
-    clearHideTimer();
+    if (hideTimerRef.current !== null) return;
     hideTimerRef.current = window.setTimeout(() => {
+      hideTimerRef.current = null;
       setHovered(false);
     }, 240);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs Electron BrowserWindow mouse click-through state with hovered/open dock surfaces.
+  // A surface can vanish from under a resting pointer (clicked card, closed panel, expired notice)
+  // without the browser ever reporting mouseleave, so hit-testing is re-read from what sits under it.
+  const syncPointerFromTarget = useStableCallback((target: Element | null) => {
+    const overSurface = Boolean(target?.closest(DOCK_INTERACTIVE_SURFACES));
+    setPointerOverSurface(overSurface);
+    if (overSurface) revealDock();
+    else scheduleHideDock();
+    return overSurface;
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks live pointer hit-testing over interactive dock surfaces so transparent overlay areas stay click-through.
+  useEffect(() => {
+    if (!overlay) return;
+    const onMouseMove = (event: MouseEvent) => {
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      if (event.buttons === 0) setPointerPressed(false);
+      syncPointerFromTarget(event.target instanceof Element ? event.target : null);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest(DOCK_INTERACTIVE_SURFACES)) {
+        setPointerPressed(true);
+        setPointerOverSurface(true);
+      }
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      setPointerPressed(false);
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      syncPointerFromTarget(document.elementFromPoint(event.clientX, event.clientY));
+    };
+    const onPointerLeaveWindow = () => {
+      lastPointerRef.current = null;
+      setPointerOverSurface(false);
+      setPointerPressed(false);
+      scheduleHideDock();
+    };
+    const onResize = () => {
+      lastPointerRef.current = null;
+    };
+    document.addEventListener("mousemove", onMouseMove);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("pointercancel", onPointerUp);
+    document.documentElement.addEventListener("mouseleave", onPointerLeaveWindow);
+    window.addEventListener("blur", onPointerLeaveWindow);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("mousemove", onMouseMove);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("pointercancel", onPointerUp);
+      document.documentElement.removeEventListener("mouseleave", onPointerLeaveWindow);
+      window.removeEventListener("blur", onPointerLeaveWindow);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [overlay, syncPointerFromTarget, scheduleHideDock]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks anchor DOM size changes so the Electron overlay window tightly wraps visible dock content.
+  useEffect(() => {
+    if (!overlay) return;
+    const node = anchorRef.current;
+    if (!node) return;
+    const update = () => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const width = Math.ceil(rect.width);
+      const height = Math.ceil(rect.height);
+      setMeasuredAnchor((prev) =>
+        prev &&
+        Math.abs(prev.width - width) <= EXTENT_SLACK_PX &&
+        Math.abs(prev.height - height) <= EXTENT_SLACK_PX
+          ? prev
+          : { width, height },
+      );
+    };
+    update();
+    return observeResize(node, update);
+  }, [overlay]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Syncs Electron BrowserWindow mouse click-through state and fitted bounds with hovered/open dock surfaces.
   useEffect(() => {
     if (!overlay || !onOverlayPointerPolicy) return;
-    const interactive = hovered || hasInteractivePanel || isDragging || completedNotices.length > 0;
+    const pointer = lastPointerRef.current;
+    const overNow =
+      pointer !== null
+        ? syncPointerFromTarget(document.elementFromPoint(pointer.x, pointer.y))
+        : pointerOverSurface;
+    const interactive = overNow || pointerPressed || isDragging;
+    const shouldFocusWindow = hasInteractivePanel && !prevHasInteractivePanelRef.current;
+    prevHasInteractivePanelRef.current = hasInteractivePanel;
+    let extent: AgentDockOverlayExtent | null = null;
+    if (activeAssistant !== null) {
+      const liveQuickChatScale = previewQuickChatScale ?? settings.quickChatScale;
+      const pillRect = !dockHidden ? pillWrapRef.current?.getBoundingClientRect() : undefined;
+      const pillWidth = Math.max(Math.ceil(48 * effectiveScale), Math.ceil(pillRect?.width ?? 0));
+      const pillHeight = Math.ceil(pillRect?.height ?? 0);
+      const chatWidth = Math.ceil(420 * liveQuickChatScale);
+      const chatHeight = Math.ceil(560 * liveQuickChatScale);
+      extent = {
+        width: Math.min(AGENT_DOCK_OVERLAY_WIDTH, chatWidth + pillWidth + CHAT_EXTENT_PAD_X),
+        height: Math.max(chatHeight + CHAT_EXTENT_PAD_Y, pillHeight + CHAT_EXTENT_PAD_Y),
+      };
+    } else if (dockHidden && visibleNoticeCount === 0 && !pickerOpen) {
+      extent = showStrip ? HIDDEN_STRIP_EXTENT : HIDDEN_SENSOR_EXTENT;
+    } else {
+      const anchorRect = anchorRef.current?.getBoundingClientRect();
+      const pillRect = !dockHidden ? pillWrapRef.current?.getBoundingClientRect() : undefined;
+      const liveWidth = Math.max(
+        anchorRect?.width ?? 0,
+        pillRect?.width ?? 0,
+        !dockHidden ? Math.ceil(48 * effectiveScale) : 0,
+      );
+      const liveHeight = Math.max(anchorRect?.height ?? 0, pillRect?.height ?? 0);
+      const baseWidth = liveWidth > 0 ? liveWidth : (measuredAnchor?.width ?? 0);
+      const baseHeight = liveHeight > 0 ? liveHeight : (measuredAnchor?.height ?? 0);
+      if (baseWidth > 0 && baseHeight > 0) {
+        extent = {
+          width: Math.ceil(baseWidth) + EXTENT_PAD_X,
+          height: Math.ceil(baseHeight) + EXTENT_PAD_Y,
+        };
+      }
+    }
     onOverlayPointerPolicy({
       ignoreMouseEvents: !interactive,
-      ...(hasInteractivePanel ? { focusWindow: true } : {}),
+      ...(shouldFocusWindow ? { focusWindow: true } : {}),
+      extent,
+      ...(dragRatio !== null ? { verticalRatio: dragRatio } : {}),
     });
   }, [
     overlay,
     onOverlayPointerPolicy,
-    hovered,
+    pointerOverSurface,
+    pointerPressed,
     hasInteractivePanel,
+    activeAssistant,
+    pickerOpen,
+    dockHidden,
+    showStrip,
     isDragging,
-    completedNotices.length,
+    dragRatio,
+    visibleNoticeCount,
+    settings.quickChatScale,
+    previewQuickChatScale,
+    effectiveScale,
+    measuredAnchor,
+    syncPointerFromTarget,
   ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears pending auto-hide timeout on unmount.
@@ -129,7 +291,7 @@ export function AgentDockSurface({
     if ((event.target as HTMLElement).closest("button")) return;
     dragStateRef.current = {
       pointerId: event.pointerId,
-      startY: event.clientY,
+      startY: overlay ? event.screenY : event.clientY,
       startRatio: effectiveRatio,
       moved: false,
     };
@@ -139,10 +301,14 @@ export function AgentDockSurface({
   const handlePillPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const deltaY = event.clientY - drag.startY;
+    const currentY = overlay ? event.screenY : event.clientY;
+    const deltaY = currentY - drag.startY;
     if (!drag.moved && Math.abs(deltaY) < 4) return;
     drag.moved = true;
-    const viewportHeight = Math.max(240, window.innerHeight);
+    const viewportHeight = Math.max(
+      240,
+      overlay ? window.screen.availHeight || window.innerHeight : window.innerHeight,
+    );
     const nextRatio = clampAgentDockVerticalRatio(drag.startRatio + deltaY / viewportHeight);
     setDragRatio(nextRatio);
   };
@@ -167,6 +333,7 @@ export function AgentDockSurface({
   const handleAssistantClick = (item: AgentDockAssistantItem) => {
     if (suppressClickRef.current) return;
     setPickerOpen(false);
+    setPreviewQuickChatScale(null);
     if (activeAssistantId === item.id) {
       setActiveAssistantId(null);
       return;
@@ -180,12 +347,15 @@ export function AgentDockSurface({
     }
   };
 
+  const pillReservePx = Math.ceil(48 * effectiveScale) + CHAT_EXTENT_PAD_X;
+
   return (
     <div
       className="adock-root"
       data-edge={settings.edge}
       data-overlay={overlay ? "true" : "false"}
       data-theme={theme}
+      style={{ "--adock-pill-reserve": `${pillReservePx}px` } as CSSProperties}
     >
       {/* Invisible edge trigger zone so auto-hidden dock reveals on pointer approach */}
       {settings.autoHide ? (
@@ -201,7 +371,7 @@ export function AgentDockSurface({
         <div
           className="adock-edge-strip"
           data-waiting={hasWaiting ? "true" : "false"}
-          style={{ top: `${effectiveRatio * 100}%` }}
+          style={{ top: anchorTop }}
           onMouseEnter={revealDock}
           onClick={revealDock}
           role="button"
@@ -216,8 +386,9 @@ export function AgentDockSurface({
         />
       ) : null}
 
-      <div className="adock-anchor" style={{ top: `${effectiveRatio * 100}%` }}>
+      <div ref={anchorRef} className="adock-anchor" style={{ top: anchorTop }}>
         <div
+          ref={pillWrapRef}
           className="adock-pill-wrap"
           data-hidden={dockHidden ? "true" : "false"}
           style={{ transform: dockHidden ? undefined : `scale(${effectiveScale})` }}
@@ -269,6 +440,7 @@ export function AgentDockSurface({
               aria-label={gt`Add agents to dock`}
               onClick={() => {
                 setActiveAssistantId(null);
+                setPreviewQuickChatScale(null);
                 setPickerOpen((open) => !open);
               }}
             >
@@ -289,7 +461,11 @@ export function AgentDockSurface({
               environmentId={projection.environmentId}
               snapshot={projection.snapshot}
               onAction={onAction}
-              onClose={() => setActiveAssistantId(null)}
+              onPreviewScaleChange={setPreviewQuickChatScale}
+              onClose={() => {
+                setActiveAssistantId(null);
+                setPreviewQuickChatScale(null);
+              }}
             />
           ) : null}
 

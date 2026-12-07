@@ -15,7 +15,6 @@ import {
   PinOffIcon,
   PlusIcon,
   RotateCcwIcon,
-  SearchIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
@@ -23,7 +22,10 @@ import {
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 
+import { Button } from "../ui/button";
+import { SidebarInput } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarSearchField } from "../sidebar/SidebarSearchField";
 import { CreateChannelDialog } from "./CreateChannelDialog";
 import { AssistantFace, RoomFace } from "./Faces";
 import {
@@ -399,19 +401,23 @@ export function MessengerList(props: {
     <aside className="mx-v2-side" aria-label="Otto 列表">
       <div className="mx-v2-fixed-top">
         <div className="mx-v2-search-row">
-          <label className="mx-v2-search-box">
-            <SearchIcon className="size-3.5 shrink-0 opacity-60" />
-            <input
+          <SidebarSearchField>
+            <SidebarInput
               ref={searchRef}
+              nativeInput
               type="search"
               value={query}
               placeholder="搜索"
-              onChange={(event) => setQuery(event.target.value)}
+              aria-label="搜索"
+              onChange={(event) => setQuery(event.currentTarget.value)}
+              className="min-w-0 flex-1"
             />
             {query !== "" ? (
-              <button
+              <Button
                 type="button"
-                className="mx-v2-search-clear"
+                size="icon-micro"
+                variant="ghost-muted"
+                className="shrink-0"
                 aria-label="清空搜索"
                 onClick={() => {
                   setQuery("");
@@ -419,11 +425,11 @@ export function MessengerList(props: {
                 }}
               >
                 <XIcon className="size-3" />
-              </button>
+              </Button>
             ) : (
               <kbd className="mx-v2-kbd">⌘K</kbd>
             )}
-          </label>
+          </SidebarSearchField>
           <div className="mx-v2-popover-anchor" data-mx-popover="">
             <button
               type="button"

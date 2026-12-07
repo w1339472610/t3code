@@ -2,6 +2,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   type AgentDockAction,
   type AgentDockConfig,
+  type AgentDockOverlayExtent,
   type AgentDockOverlayPointerPolicy,
   type AgentDockProjection,
   type ClientSettings,
@@ -112,6 +113,8 @@ const make = Effect.gen(function* () {
   );
   const projectionRef = yield* Ref.make<AgentDockProjection | null>(null);
   const overlayRef = yield* Ref.make<Electron.BrowserWindow | null>(null);
+  const extentRef = yield* Ref.make<AgentDockOverlayExtent | null>(null);
+  const dragRatioRef = yield* Ref.make<number | null>(null);
   const screenListenersInstalledRef = yield* Ref.make(false);
 
   const getMainWindowDisplayId = Effect.fn("desktop.agentDock.getMainWindowDisplayId")(
@@ -134,6 +137,8 @@ const make = Effect.gen(function* () {
     const overlay = yield* Ref.get(overlayRef);
     if (!overlay || overlay.isDestroyed()) return;
     const config = yield* Ref.get(configRef);
+    const extent = yield* Ref.get(extentRef);
+    const dragRatio = yield* Ref.get(dragRatioRef);
     const candidates = listDisplayCandidates();
     const mainDisplayId = yield* getMainWindowDisplayId();
     const target = resolveAgentDockDisplay({
@@ -145,6 +150,8 @@ const make = Effect.gen(function* () {
     const bounds = computeAgentDockOverlayBounds({
       workArea: target.workArea,
       edge: config.edge,
+      verticalRatio: dragRatio ?? config.verticalRatio,
+      extent,
     });
     const current = overlay.getBounds();
     if (
@@ -185,9 +192,12 @@ const make = Effect.gen(function* () {
     });
     if (!target) return;
 
+    yield* Ref.set(extentRef, null);
+    yield* Ref.set(dragRatioRef, null);
     const bounds = computeAgentDockOverlayBounds({
       workArea: target.workArea,
       edge: config.edge,
+      verticalRatio: config.verticalRatio,
     });
 
     const isMac = environment.platform === "darwin";
@@ -349,6 +359,14 @@ const make = Effect.gen(function* () {
   const dispatchAction = Effect.fn("desktop.agentDock.dispatchAction")(function* (
     action: AgentDockAction,
   ) {
+    if (action.type === "setVerticalRatio") {
+      yield* Ref.update(configRef, (config) => ({
+        ...config,
+        verticalRatio: action.verticalRatio,
+      }));
+      yield* Ref.set(dragRatioRef, null);
+      yield* repositionOverlay();
+    }
     const main = yield* electronWindow.main;
     if (Option.isSome(main) && !main.value.isDestroyed()) {
       if (
@@ -370,6 +388,21 @@ const make = Effect.gen(function* () {
     overlay.setIgnoreMouseEvents(policy.ignoreMouseEvents, { forward: true });
     if (policy.focusWindow && !policy.ignoreMouseEvents) {
       overlay.focus();
+    }
+    let shouldReposition = false;
+    if (policy.extent !== undefined) {
+      yield* Ref.set(extentRef, policy.extent);
+      shouldReposition = true;
+    }
+    if (policy.verticalRatio !== undefined) {
+      yield* Ref.set(dragRatioRef, policy.verticalRatio);
+      shouldReposition = true;
+    } else if ((yield* Ref.get(dragRatioRef)) !== null) {
+      yield* Ref.set(dragRatioRef, null);
+      shouldReposition = true;
+    }
+    if (shouldReposition) {
+      yield* repositionOverlay();
     }
   });
 

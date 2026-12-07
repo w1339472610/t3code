@@ -191,8 +191,18 @@ export const AgentDockAction = Schema.Union([
 ]);
 export type AgentDockAction = typeof AgentDockAction.Type;
 
+export const AGENT_DOCK_OVERLAY_WIDTH = 520;
+
+export const AgentDockOverlayExtent = Schema.Struct({
+  width: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0)),
+  height: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0)),
+});
+export type AgentDockOverlayExtent = typeof AgentDockOverlayExtent.Type;
+
 export const AgentDockOverlayPointerPolicy = Schema.Struct({
   ignoreMouseEvents: Schema.Boolean,
   focusWindow: Schema.optionalKey(Schema.Boolean),
+  extent: Schema.optionalKey(Schema.NullOr(AgentDockOverlayExtent)),
+  verticalRatio: Schema.optionalKey(AgentDockVerticalRatio),
 });
 export type AgentDockOverlayPointerPolicy = typeof AgentDockOverlayPointerPolicy.Type;

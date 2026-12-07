@@ -258,12 +258,12 @@
   "82bcca755b3375da": "那里的预览隧道已关闭，因此其本地服务器只能在串流浏览器中打开。",
   "02149a5e94cf92b9": "此设备无法打开 localhost 页面",
   "01e9eeba94f16e47": [["reason"], " 你仍可以为此标签页使用流式浏览器。"],
-  "dfeb121b3d5b58c6": ["请更新 ", ["environment"], " 上的 T3 Code"],
+  "f0a2ef889e4ef041": ["Update Otto on ", ["environment"]],
   "75468727bc97f171": ["未连接到 ", ["environment"]],
   "ef0966762e0bc8a2": ["无法访问 ", ["host"]],
-  "af5b12bdf2165f3d": [
+  "34cdd0ccdd5dbd46": [
     ["environment"],
-    " 运行的 T3 Code 版本无法在此设备上打开其 localhost 页面。请在那里更新后重试。"
+    " runs a version of Otto that can't open its localhost pages on this device. Update it there, then try again."
   ],
   "e0024a2eaf9b5531": [
     ["environment"],
@@ -307,23 +307,24 @@
   "79be67c8885af022": "重新连接",
   "d3525873a1d4f72a": "新标签页",
   "25ac3bfd75b701a9": ["有新设备登录了 ", ["environment"]],
-  "dc169b011b0738a6": [
+  "f4e60512101cc557": [
     ["device"],
-    " 已通过 ",
+    " connected through ",
     ["product"],
-    " 连接。如果不是你本人，请在那台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+    ". If this was not you, remove it in Settings → Access in Otto on that computer."
   ],
-  "c8b9648b261cadc6": [
+  "1c2b10ae5b62420b": [
     [
       "count",
       "plural",
       {
-        "other": [["count"], " 台设备"]
+        "one": [["count"], " device"],
+        "other": [["count"], " devices"]
       }
     ],
-    "已通过 ",
+    " connected through ",
     ["product"],
-    " 连接。如果不是你本人，请在那台电脑的 T3 Code 中前往 设置 → 访问权限 将其移除。"
+    ". If this was not you, remove them in Settings → Access in Otto on that computer."
   ],
   "1b724aa461039271": "拒绝",
   "24cb27df6ff1c9fc": "批准",
@@ -554,10 +555,9 @@
   "20de429f218cecde": [["name"], " 负载过高"],
   "cc68f10e6c5a1150": "系统释放内存时智能体会反复等待，因此可能停止响应。停止占用最多的智能体可以帮助其余智能体。",
   "86bfd4007360f1b2": "磁盘满后智能体会失败。请删除不再需要的工作树。",
-  "54088d2b7b56b87b": [
-    "T3 Code 存放数据和工作树的位置还剩 ",
+  "db76ec84b5802d9c": [
     ["free"],
-    "。空间用尽后智能体会失败。请删除不再需要的工作树。"
+    " left where Otto keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need."
   ],
   "79c1175191d93fb9": "大部分时间工作都在等待空闲的 CPU，因此智能体和构建运行缓慢。",
   "a6932d527b6e3772": "大部分时间工作都在等待磁盘读写，因此智能体运行缓慢。",
@@ -781,7 +781,7 @@
   "06f372b474ad4cc7": "环境离线",
   "d499607681259951": "重新连接以加载 issue。",
   "9d4dd7d1d3c2c1bf": "issue 不可用",
-  "129754340233135d": "请更新该环境的 T3 Code 服务器以浏览 issue。",
+  "90ac9d1538cf9252": "Update the environment's Otto server to browse issues.",
   "a20baba0c6f9c47f": "连接环境",
   "6302509a41c43566": "请在设置中添加环境以浏览其 issue。",
   "ee07a37a7d4fa36f": "下一页加载失败。",
@@ -2213,7 +2213,7 @@
   "67b629d0f2dcabdb": "当我要求时",
   "0c642bfe7530bfda": "当你要求时，会先看到一份简短报告，经你批准后再发送。",
   "7649181bd2173f19": "自动",
-  "1c3550ca6f3e631a": "智能体还会主动报告自己遇到的 T3 Code 问题。",
+  "a898b7ff5309c5a3": "Agents also report Otto problems they hit on their own.",
   "7f4410b72f4ab572": ["测试版：", ["feature"]],
   "1c1929d5704758d3": "关联环境",
   "c7bf5f50c9f01bd4": "让一台机器上的智能体在你的其他机器上工作，也让其他机器的智能体在它上面工作。请在每台机器上开启此功能。关闭时，不会通过关联启动新任务；正在运行的任务会继续完成。",
@@ -3308,7 +3308,7 @@
   "6d49600afc9dede2": "此队列中没有等待的消息。",
   "509a461bc24d0107": "附件",
   "7ac271fd763812bc": "排队消息",
-  "202218c66cf95127": "由 T3 Code 发送",
+  "fe26a9b25ec21d38": "Sent by Otto",
   "79dc8f0e03d92a29": "编辑中",
   "a4a5a4c55a65e00d": ["排队消息 ", ["number"], " 的操作"],
   "30acc752519ca54c": "立即发送",
@@ -4105,8 +4105,11 @@
   "ece7c59acc26a52f": "正在解析增量",
   "72ff7998c0bc5796": "正在检出文件",
   "f999afca00c8768e": "已停滞",
-  "1c0b60942485e277": [["organization"], " 管理 T3 Code 更新。"],
-  "3790963245580be2": [["organization"], " 管理 T3 Code 更新。只能安装稳定版。"],
+  "b24e32ac36393d78": [["organization"], " manages Otto updates."],
+  "eaf61a1ecb513d6f": [
+    ["organization"],
+    " manages Otto updates. Only stable releases can be installed."
+  ],
   "78f24f0bffc911e5": [["organization"], " 将会话权限限制为需审批。"],
   "3d01047596ba4f86": [["organization"], " 将会话权限限制为自动接受编辑。"],
   "82c17aed007413e9": [["organization"], " 将会话权限限制为自动。"],
@@ -4128,7 +4131,7 @@
   "173fdc5b4643db9d": "此机器尚未安装。",
   "844111bf06abda7b": "需要钥匙串访问权限才能读取 Cookie。",
   "5200d1e06ba2b6af": "钥匙串中没有加密密钥。请先在该浏览器中登录一次，再重试。",
-  "5ca851d41763ed6e": "请在“系统设置”→“隐私与安全性”中授予 T3 Code 完全磁盘访问权限，然后重试。",
+  "7d476af5e8d19075": "Give Otto Full Disk Access in System Settings → Privacy & Security, then retry.",
   "0014fd338f658c7e": "请先退出浏览器，才能读取其 Cookie 数据库。",
   "a9c9b92f663fa340": "此平台不支持从这个浏览器导入。",
   "d8429a8868b599d8": "无法访问系统密钥环。请确认桌面密钥环正在运行且已解锁，然后重试。",
@@ -6357,19 +6360,23 @@
     ["host"],
     "。"
   ],
-  "c74f5d4944999841": ["此客户端需要更新的服务器。请更新 ", ["host"], " 上的 T3 Code 后再连接。"],
+  "7b50f0ca18a9f8a2": [
+    "This client requires a newer server. Update Otto on ",
+    ["host"],
+    " to connect."
+  ],
   "061db4286660c980": "此设备离线",
   "7ada273df5553bca": "此设备仍在加载 T3 Connect 登录状态",
   "bc1e9f13486ec3a5": [["host"], " 正在等待有人批准此设备"],
-  "48914c27b7c236c1": [["host"], " 运行的 T3 Code 版本较旧"],
+  "b7512ee322642244": [["host"], " runs an older Otto"],
   "1264a8595d7f54c0": "此设备的时钟不准确",
   "7f1fbbeca06af652": [["host"], " 未关联到你的 T3 Connect 账户"],
   "a74cb03733de05dd": "T3 Connect 返回了错误",
   "9cb566bb725d2984": [["host"], " 的隧道仍在设置中"],
   "57dea97fc7fb406f": [["host"], " 尚未开启 T3 Connect"],
   "ec84381209552a7a": [["host"], " 的隧道离线"],
-  "ff7dd3aab2eb7853": ["隧道正常，但 ", ["host"], " 上的 T3 Code 没有响应"],
-  "d5e292bd317ce0f5": [["host"], " 上的 T3 Code 返回了异常响应"],
+  "3dd12c36c8565ece": ["Tunnel works, but Otto on ", ["host"], " did not answer"],
+  "3cc4b4b66faee429": ["Otto on ", ["host"], " sent an unexpected answer"],
   "1eaee247ae41504e": ["无法解析 ", ["host"], " 的隧道地址"],
   "e10f24b8aaffb6cc": ["无法与 ", ["host"], " 的隧道建立安全连接"],
   "89afd6fd3f7e1da0": [["host"], " 的隧道拒绝了连接"],
@@ -6379,16 +6386,16 @@
   "c987a6d0235cc6c4": "此设备无法访问 T3 Connect",
   "8f820ec6dbabefd2": ["此设备无法访问 ", ["host"], " 的隧道"],
   "5ec39810fe974f5c": ["T3 Connect 无法访问 ", ["host"], " 的隧道"],
-  "51ae508ed80acee6": [["host"], " 上的 T3 Code 未接受此设备"],
-  "0bdc021cb93821d7": [["host"], " 上的 T3 Code 没有响应"],
+  "ecb1b18006742645": ["Otto on ", ["host"], " did not accept this device"],
+  "9c90afa126b6d877": ["Otto on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "请在 ",
     ["host"],
     " 上查看“设置 > 共享与访问”，或运行 `t3 connect status`。"
   ],
-  "b3fb340aca1c3cf1": "请将此设备连接到互联网。T3 Code 会自动重新连接。",
-  "6c121f1343c70355": "请稍等。T3 Code 会自动重试。",
-  "50aa3d832d08ed63": "如果一直没有进展，请在此设备上重新加载或重启 T3 Code。",
+  "d5494d48b76f5668": "Connect this device to the internet. Otto reconnects on its own.",
+  "c7935c13178e514c": "Wait a moment. Otto retries on its own.",
+  "3f452eaca12db205": "If it keeps waiting, reload or restart Otto on this device.",
   "d8acbd125d2486c5": [
     "在已连接到 ",
     ["host"],
@@ -6404,21 +6411,21 @@
     ["code"],
     "`。"
   ],
-  "2cdb53a074eaf3e2": ["请更新 ", ["host"], " 上的 T3 Code。"],
+  "47d160366247972e": ["Update Otto on ", ["host"], "."],
   "1bac9f2b328d0f1a": ["请在此设备和 ", ["host"], " 上开启自动日期与时间，然后重试。"],
   "959db46811a67482": "请确认此设备与主机登录了同一个 T3 Connect 账户。",
   "08623649139481e8": ["请在 ", ["host"], " 上打开“设置 > 共享与访问”，并开启 T3 Connect。"],
-  "5aa542d96a0586e4": "请稍等片刻。T3 Code 会自动重试。",
-  "da20a85d67fc4a71": "请等几分钟。T3 Code 会自动重试。",
+  "b81805e79eefe76f": "Wait a minute. Otto retries on its own.",
+  "6543b4527cbd58d8": "Wait a few minutes. Otto retries on its own.",
   "e3f82d69d5f4af68": "如果仍然失败，请复制诊断信息并反馈。",
-  "22c061bbf746d551": ["请确认 ", ["host"], " 未休眠，且 T3 Code 正在运行。"],
+  "2e75916dc63e992c": ["Make sure ", ["host"], " is awake and Otto is running on it."],
   "39eb7a38b5f05efa": [
     ["host"],
     " 上的 VPN 或 Tailscale 出口节点可能会阻止隧道连接（端口 7844）。请关闭它们或允许隧道连接。"
   ],
-  "3819e28f9f4791d8": ["请在 ", ["host"], " 上打开或重启 T3 Code。"],
+  "e518e77eb1422bc9": ["Open or restart Otto on ", ["host"], "."],
   "9bf7e48e6694d2cf": ["请确认 ", ["host"], " 未休眠且已联网。"],
-  "66be29976146fa46": "请在此设备上重启 T3 Code。",
+  "d22ede4e4327e239": "Restart Otto on this device.",
   "a06bdd94d9a766d7": ["如果仍然失败，请从此设备移除 ", ["host"], "，然后重新添加。"],
   "a300aff809415eee": "请退出 T3 Connect 后重新登录。",
   "e074b845dd506894": "请检查此设备的互联网连接。",
@@ -6432,10 +6439,10 @@
     ["host"],
     " 提供的新配对链接重新配对。"
   ],
-  "af6e26f55b8534f4": ["请确认 ", ["host"], " 上的 T3 Code 正在运行。"],
+  "9b19257969ac7274": ["Make sure Otto is running on ", ["host"], "."],
   "908211dc25baaa25": "请重试。如果仍然失败，请复制诊断信息。",
   "febd60fc49e52e52": [["host"], " 的隧道"],
-  "77cf0dd437e97fc8": [["host"], " 上的 T3 Code"],
+  "7949dbac05f5f838": ["Otto on ", ["host"]],
   "19525502f7f9d83d": "原因",
   "142615b813f083e3": "HTTP 状态",
   "5097e97ca9105f0b": "尝试次数",
@@ -6449,12 +6456,12 @@
   "1a0b465bc6ae14a6": [["host"], " 在所有已保存的路由上均无响应。"],
   "f5ab5f07f6647836": ["连接配置 ", ["connectionId"], " 不可用。"],
   "1b71a62f4551088c": ["连接凭据 ", ["connectionId"], " 不可用。"],
-  "14c3786a3f156c23": [
-    "此地址现在运行的是另一个 T3 Code 安装（",
+  "8e41ab91a8fffe58": [
+    "This address now runs a different Otto install (",
     ["actual"],
-    "，而非 ",
+    ", not ",
     ["expected"],
-    "）。请移除此连接后重新添加。"
+    "). Remove this connection and add it again."
   ],
   "6a7eefcdebd51956": "环境凭据无效。",
   "0a923bdf389555ac": "环境凭据未授予所需的访问权限。",
@@ -6464,15 +6471,15 @@
   "c168c9fffdde7ad8": "环境无法授权此连接。",
   "306dc7a7b3d1ea18": [["host"], " 卡顿了 ", ["seconds"], " 秒"],
   "3fefb8cc98706b0e": ["其 CPU 过载（", ["cpuCount"], " 核负载 ", ["load"], "）。"],
-  "c8b5aa11f271a13f": [["host"], " 上的 T3 Code 太忙，未能响应。"],
+  "53daabdefb54f336": ["Otto on ", ["host"], " was too busy to answer."],
   "8abbb805af80b2a5": "配对信息无效。",
   "f0d1a3ad1f6a872f": ["该地址指向另一台机器 ", ["host"], "。请将其添加为独立环境。"],
   "9e0bfb0117e752dd": "环境 URL 无效。",
   "78b74c9039fcde9a": "只能编辑已保存的 bearer 环境。",
   "3aebd53b885b54da": "已保存的 bearer 凭据不可用。",
   "91944040850cf263": "环境名称不能为空。",
-  "b621c5f18bf15dbe": ["请手动更新 ", ["host"], " 上的 T3 Code；它无法自行更新。"],
-  "eb5348123c451d7e": [["host"], " 重启后未运行兼容的 T3 Code 版本。"],
+  "25faaf708f19e4c8": ["Update Otto on ", ["host"], " manually; it cannot update itself."],
+  "11ff8cfb532da3f2": [["host"], " did not come back on a compatible Otto version."],
   "967e098b5f1cd486": "可用",
   "7ca97056e5a14fad": "离线",
   "e5178e2feb17b236": "正在连接…",
@@ -6582,7 +6589,7 @@
   "95690dfe04bff138": ["中继发生了内部错误（", ["reason"], "）。"],
   "451052f59781a678": "中继未能及时完成请求（HTTP 504）。请稍后重试。如果持续失败，请在报告问题时附上复制的追踪 ID。",
   "cd1b7f7fe4209f60": ["中继返回了意外的 HTTP ", ["status"], "。"],
-  "9aaa21da01497d8d": "离线时间较长，其 T3 Connect 隧道已被移除。请在那台电脑上启动 T3 Code 并更新到最新版本，即可重新连接。",
+  "fffca8d0c6b7fee4": "Offline for a while, so its T3 Connect tunnel was removed. Start Otto on that computer and update it to the latest version to reconnect.",
   "2047a3b7ca77f365": "无法加载中继 DPoP 证明密钥。",
   "9516251633488486": "中继交换 DPoP 访问 token 超时。",
   "1860144bdea16f13": "中继列出环境超时。",
@@ -6919,12 +6926,12 @@
   "94e485621988ab44": ["路径：", ["path"]],
   "ff56417bdb195448": ["环境：", ["environment"]],
   "d4c2ae84e841347e": ["将移除 ", ["count"], " 个已分组的项目条目。"],
-  "883dcb0264d65bf1": "这些会话及所有已归档会话将从 T3 Code 中删除。提供方自身保存的对话记录会保留。",
-  "f8991a490732b907": "所有已归档会话将从 T3 Code 中删除。提供方自身保存的对话记录会保留。",
+  "1286e58612fe1438": "Those threads and any archived threads are deleted from Otto. Provider sessions are kept.",
+  "0c7344a59446ebb0": "Any archived threads are deleted from Otto. Provider sessions are kept.",
   "bebcd316dae945d9": "仅移除项目条目，磁盘上的文件会保留。",
   "35dbd4fa0d95b57e": "此项目组中的其他条目不受影响。",
   "0e54bead1984a4c7": "此操作无法撤销。",
-  "fc2ffe5f298d89fa": "此环境的登录状态已失效（invalid_credential）。请刷新页面，或退出并重新打开 T3 Code。",
+  "c050a67e063b3887": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen Otto.",
   "f35ed412353e4761": "环境未响应 PR 请求。",
   "fbd8f6c6e68baa18": "环境已被移除。",
   "d08ccb18ce9f350f": "环境 HTTP 连接尚未就绪。",
@@ -7143,7 +7150,7 @@
   "86fd5e56fce46f08": "已配置的钩子",
   "983f531acc51c3c2": "为什么要问我这个？",
   "2f74dfe54d8347e3": "完全访问会跳过审批，但智能体自身设置里有一条“询问”规则匹配了这个操作，所以它仍会询问。删除或缩小这条规则即可不再提示。",
-  "ec72bcb7a2beb08b": "完全访问会跳过审批，但智能体仍会因少数自带的安全检查而暂停，任何设置都无法跳过，例如无法确认路径的删除操作。T3 Code 无法关闭这些检查，请核对请求，符合预期再批准。",
+  "e33167abaaff1ef3": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Otto can't turn these off, so check the request and approve it if it's what you expect.",
   "1c7d050a23500052": [
     [
       "count",
@@ -9096,11 +9103,15 @@
   "b6696b946a92478c": [["name"], "（设置，标为已搞定时）"],
   "28876a1af0f91aaf": [["name"], "（设置）"],
   "88cabe9d3d76aa3c": [["name"], "（标为已搞定时）"],
-  "1d532ae8b2574e59": ["此提示词超过 ", ["maxLength"], " 个字符，因此 T3 Code 未打开它。"],
-  "6c259b0d84925fb1": "此提示词只包含隐藏字符，可能是恶意内容。T3 Code 未打开它。",
-  "5ce2e1997e265e92": "此链接指向 T3 Code 无法读取的 pull request。",
+  "4923b6ff6073f8f2": [
+    "This prompt is longer than ",
+    ["maxLength"],
+    " characters, so Otto did not open it."
+  ],
+  "56d5ff41330a49a1": "This prompt had only hidden characters, so it may be malicious. Otto did not open it.",
+  "af89b0a84856edbf": "This link names a pull request Otto cannot read.",
   "7e2a2a42f64ae9aa": "此链接不包含提示词。",
-  "a1c2c8fb58478ef7": "此链接指向 T3 Code 无法读取的仓库。",
+  "daa373e03489e2c7": "This link names a repository Otto cannot read.",
   "f6dd82054d2c8b75": [
     "停止录音后，",
     ["environment"],
@@ -9329,7 +9340,7 @@
   "5d4dcc8a1fbee6bf": "预览版",
   "11d80d67a8861a8c": "测试版",
   "72204cfcf2944f48": "实时编码环境的移动控制界面",
-  "4dff75c6cde64b6e": "T3 Code，会话",
+  "05d9ffad0ba73dba": "Otto, Threads",
   "fef8fba3d31d6e90": ["重试上传 ", ["name"]],
   "c487d01b5d9e8bf4": ["正在上传 ", ["name"], "，", ["percent"], "%"],
   "b7fc3c8b11777d62": ["打开 ", ["name"]],
@@ -9532,6 +9543,7 @@
   "aa738d5fa6a52e05": "此连接无法更改附件。",
   "887ada5ce3e05577": "编辑此消息前，请先从输入框中移除附件。",
   "47405be6479f2642": "会话",
+  "3326a14ee3ac5341": "添加到对话",
   "3751256d2cd6d469": "复制完整路径",
   "a8d56811af708de0": "复制相对路径",
   "e3c66e03f487e479": "复制 URL",
@@ -9797,12 +9809,12 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "无法保存排队消息",
+  "023ea5007bca3f66": "请等待草稿更改完成后再保存。",
   "452f59906fb9d03b": "添加消息",
   "42e35a6d1296e101": "附件过多",
   "84c79b5ed7054100": "排队消息未更新",
   "d73ffe0a484114e2": ["排队消息无法移到侧聊。请移除 ", ["side"], " 或 ", ["btw"], " 以保存。"],
-  "ee73f305272c8fa9": "无法保存排队消息",
-  "023ea5007bca3f66": "请等待草稿更改完成后再保存。",
   "bec1ad1f8e0c8823": "你的编辑仍在输入框中。",
   "6523120a122f473a": "上下文过多",
   "13e193600720c760": "侧聊未开始",
@@ -9893,7 +9905,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "帮助 T3 Code 团队修复连接问题。追踪数据包含耗时、错误类型、此应用会话的 ID 和应用版本，绝不包含你的线程、提示词或代码。可在 设置 > 关于 T3 Code > 诊断 中更改。",
+  "c164cebe16992320": "Helps the Otto team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About Otto > Diagnostics.",
   "303f9e0e53a6ce33": [["environment"], " 的操作"],
   "380ac33a4ff9f22e": "正在加载环境",
   "5db99c0d6e154509": "此设备上的连接在“设置”中管理。",
@@ -10045,14 +10057,14 @@
   "7464b878a45eda77": "启动崩溃记录仅在商店版和 TestFlight 版本中保留。",
   "b769ecfb64585798": "崩溃报告",
   "dc7bb245682702c3": "发送崩溃报告",
-  "e98d7b1583b5057c": [
-    "当应用通过 ",
+  "22bb3ada7451c54d": [
+    "When the app connects to a computer through ",
     ["product"],
-    " 连接到电脑时，会向 T3 Code 团队发送每一步的耗时、错误类型、此应用会话的 ID 和应用版本。追踪数据绝不包含你的线程、提示词或代码。"
+    ", it sends the Otto team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
   ],
   "93eb8ae0bf209025": "正在读取崩溃日志…",
   "4429ccae147b2b2f": "将报告粘贴到 GitHub issue 中。报告包含应用版本、JavaScript 错误消息和组件堆栈。错误消息可能会引用应用中的值，分享前请先通读。",
-  "58df920ec2681250": "当应用崩溃或出错时，会将错误消息、堆栈追踪、应用版本以及设备型号和系统版本发送给 T3 Code 团队。每次启动也会发送启动耗时。报告带有此安装的随机 ID。",
+  "c87e902e68015c6a": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the Otto team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "无法显示差异",
   "9f5803fbf9c4c9f2": "请尝试重新加载差异视图。",
   "6303d25312581389": "重试差异",
@@ -10114,7 +10126,6 @@
   ],
   "2677b2dcc81ecb76": "显示源码",
   "c308e920ea5b5be3": "显示预览",
-  "3326a14ee3ac5341": "添加到对话",
   "875b2caa1031dd9a": "保存文件",
   "6df2107ecf71b549": "文件过大，无法预览",
   "c2907381c6545c71": "无法读取此文件",
@@ -11886,7 +11897,7 @@
   ],
   "1f8486f9b5a75976": "无法保存用量访问设置",
   "411d9136c9e0dae3": "显示智能体用量吗？",
-  "b8621dc367f22530": "T3 Code 会在整个系统范围内读取每个智能体的这些内容。请选择允许哪些智能体。",
+  "375975159ce24ae3": "Otto reads these from each agent, system-wide. Pick which agents to allow.",
   "16d1331d666983ae": "你可以在网页版或桌面版的“设置”→“提供方”中为每个代理更改此项。",
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "允许",
@@ -12048,7 +12059,7 @@
   "c43ff42b3f7fabea": "隐藏听写控件",
   "6cd19936ba9f9f89": "重试听写",
   "136e886dfbe5951a": "录音器尚未就绪。请重试。",
-  "8aa3e3ac3bbc5255": "更新 T3 Code 以在环境上转写。",
+  "0ac30ad20e34e30b": "Update Otto to transcribe on an environment.",
   "60fbd9ca94b40a70": [["title"], " 的理由"],
   "5609160185fd6322": [
     {

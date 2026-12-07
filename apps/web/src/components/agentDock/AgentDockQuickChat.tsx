@@ -66,6 +66,7 @@ interface AgentDockQuickChatProps {
   readonly snapshot: BotSnapshot | null;
   readonly onAction: (action: AgentDockAction) => void;
   readonly onClose: () => void;
+  readonly onPreviewScaleChange?: (scale: number | null) => void;
 }
 
 export function AgentDockQuickChat({
@@ -76,6 +77,7 @@ export function AgentDockQuickChat({
   snapshot,
   onAction,
   onClose,
+  onPreviewScaleChange,
 }: AgentDockQuickChatProps) {
   const gt = useGT();
   const [draftText, setDraftText] = useState("");
@@ -202,6 +204,11 @@ export function AgentDockQuickChat({
 
   const effectiveScale = dragScale ?? quickChatScale;
 
+  const updateDragScale = (next: number | null) => {
+    setDragScale(next);
+    onPreviewScaleChange?.(next);
+  };
+
   const stopResize = () => {
     const state = resizeStateRef.current;
     resizeStateRef.current = null;
@@ -228,11 +235,11 @@ export function AgentDockQuickChat({
     if (!state || event.pointerId !== state.pointerId) return;
     const distance = (event.clientX - state.startX + event.clientY - state.startY) / 2;
     const nextScale = state.startScale + distance / state.startWidth;
-    setDragScale(clampAgentDockQuickChatScale(nextScale));
+    updateDragScale(clampAgentDockQuickChatScale(nextScale));
   };
 
   const resizeWithKeyboard = (direction: 1 | -1) => {
-    setDragScale(clampAgentDockQuickChatScale(effectiveScale + direction * 0.05));
+    updateDragScale(clampAgentDockQuickChatScale(effectiveScale + direction * 0.05));
   };
 
   return (
@@ -392,7 +399,7 @@ export function AgentDockQuickChat({
           onPointerUp={stopResize}
           onPointerCancel={stopResize}
           onDoubleClick={() => {
-            setDragScale(1);
+            updateDragScale(1);
             onAction({ type: "setQuickChatScale", scale: 1 });
           }}
           onKeyDown={(event) => {
@@ -409,7 +416,7 @@ export function AgentDockQuickChat({
             if (dragScale !== null && dragScale !== quickChatScale) {
               onAction({ type: "setQuickChatScale", scale: dragScale });
             }
-            setDragScale(null);
+            updateDragScale(null);
           }}
         />
       </div>

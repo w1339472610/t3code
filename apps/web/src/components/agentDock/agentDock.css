@@ -327,6 +327,12 @@
 
 .adock-root[data-overlay="true"] .adock-chat-panel {
   box-shadow: none;
+  width: min(
+    calc(420px * var(--adock-chat-scale, 1)),
+    calc(100vw - var(--adock-pill-reserve, 66px))
+  );
+  max-width: calc(100vw - var(--adock-pill-reserve, 66px));
+  height: min(calc(560px * var(--adock-chat-scale, 1)), calc(100vh - 16px));
 }
 
 .adock-chat-stream {

@@ -916,10 +916,10 @@ const make = Effect.gen(function* () {
     const model =
       provider?.models.find((candidate) => candidate.isDefault)?.slug ?? provider?.models[0]?.slug;
     if (provider === undefined || model === undefined)
-      return yield* fail("还没有能用的模型：先在 T3 Code 的设置里装好并登录一个 provider。");
+      return yield* fail("还没有能用的模型：先在 Otto 的设置里装好并登录一个 provider。");
     if (provider.auth.status === "unauthenticated")
       return yield* fail(
-        `${provider.displayName ?? provider.instanceId} 还没登录，先在 T3 Code 的设置里登录。`,
+        `${provider.displayName ?? provider.instanceId} 还没登录，先在 Otto 的设置里登录。`,
       );
     return { provider, selection: { instanceId: provider.instanceId, model } };
   });

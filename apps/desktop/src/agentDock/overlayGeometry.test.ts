@@ -88,4 +88,47 @@ describe("computeAgentDockOverlayBounds", () => {
       height: 1079,
     });
   });
+
+  it("fits width and height around verticalRatio when extent is provided", () => {
+    const bounds = computeAgentDockOverlayBounds({
+      workArea: primaryDisplay.workArea,
+      edge: "right",
+      verticalRatio: 0.5,
+      extent: { width: 84, height: 180 },
+    });
+    expect(bounds).toEqual({
+      x: 1728 - 84,
+      y: Math.round(38 + 1079 * 0.5 - 90),
+      width: 84,
+      height: 180,
+    });
+  });
+
+  it("clamps fitted bounds inside workArea near the top and bottom edges", () => {
+    const topClamped = computeAgentDockOverlayBounds({
+      workArea: primaryDisplay.workArea,
+      edge: "left",
+      verticalRatio: 0.08,
+      extent: { width: 400, height: 600 },
+    });
+    expect(topClamped).toEqual({
+      x: 0,
+      y: 38,
+      width: 400,
+      height: 600,
+    });
+
+    const bottomClamped = computeAgentDockOverlayBounds({
+      workArea: primaryDisplay.workArea,
+      edge: "right",
+      verticalRatio: 0.92,
+      extent: { width: 400, height: 600 },
+    });
+    expect(bottomClamped).toEqual({
+      x: 1728 - 400,
+      y: 38 + 1079 - 600,
+      width: 400,
+      height: 600,
+    });
+  });
 });
